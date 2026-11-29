@@ -84,6 +84,40 @@ function openSheet(html) {
   $('sheet').classList.add('on');
 }
 
+/* 全屏看图：黑底整图、顶部计数、点任意处退出（下滑也退）。
+   用的是手上已有的地址 —— 缩略图就是全部像素，原图本来就没存。 */
+let vTimer = 0;
+function openViewer(url) {
+  if (!url) return;
+  clearTimeout(vTimer);
+  const v = $('viewer');
+  v.innerHTML = `<img src="${url}" alt="">`;
+  v.classList.add('on');
+}
+function closeViewer() {
+  const v = $('viewer');
+  if (!v || !v.classList.contains('on')) return;
+  v.classList.remove('on');
+  clearTimeout(vTimer);
+  vTimer = setTimeout(() => { v.innerHTML = ''; }, 200);
+}
+// 下滑退出：起点和终点都在查看层上，纵向滑动超过 70px 才算
+let vy0 = null;
+document.addEventListener('touchstart', (e) => {
+  if (!e.target.closest('#viewer')) return;
+  vy0 = e.touches[0] ? e.touches[0].clientY : null;
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (vy0 == null) return;
+  const t = e.changedTouches && e.changedTouches[0];
+  const dy = t ? t.clientY - vy0 : 0;
+  vy0 = null;
+  if (dy > 70) closeViewer();
+}, { passive: true });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeViewer();
+});
+
 function openDialog({ title, text, ok = L('common.ok'), cancel = L('common.cancel'), input = false, danger = false, onOk }) {
   // 是否要输入框，只看 input 传没传，**不看它有没有内容**。
   // 踩过：备注的提示文字被清成空串，input 就成了 ''，输入框整个不渲染，弹窗里打不了字。
@@ -346,6 +380,8 @@ async function deliver(blob, name) {
 
 document.addEventListener('click', async (e) => {
   if (e.target.id === 'ovl') { closeAll(); return; }
+  // 看图层在最上面：点哪儿都退，图片本身也算
+  if (e.target.closest('#viewer')) { closeViewer(); return; }
 
   const bd = e.target.closest('[data-board]');
   if (bd) {
@@ -405,6 +441,7 @@ document.addEventListener('click', async (e) => {
 
     case 'open-history': go('history'); break;
     case 'open-shot': openShot(arg); break;
+    case 'view-image': openViewer(S.current && S.current.url); break;
 
     case 'clear-hist':
       openDialog({
@@ -716,6 +753,8 @@ document.addEventListener('paste', (e) => {
   const isNative = S.native;
   if (isNative) {
     CapApp.addListener('backButton', () => {
+      // 全屏看图在最上面，先让它退，别直接退出 App
+      if ($('viewer') && $('viewer').classList.contains('on')) { closeViewer(); return; }
       if ($('sheet').classList.contains('on') || $('dlg').classList.contains('on')) { closeAll(); return; }
       if (S.view !== 'home') { back(); return; }
       CapApp.exitApp();

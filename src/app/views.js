@@ -180,7 +180,7 @@ V.result = () => {
   return `
 ${topBack('', [{ act: 'sheet-result', icon: 'more_horiz', label: L('aria.more') }])}
 <div class="scroll" style="padding-top:0">
-  <div class="hero">${c.url ? `<img src="${c.url}" alt="">` : ''}</div>
+  <div class="hero" data-act="view-image">${c.url ? `<img src="${c.url}" alt="">` : `<span class="ph">${M('image', 's20')}</span>`}</div>
 
   <div class="meta">
     <span class="mono">${w && h ? w + ' × ' + h : '—'}</span><i></i>
@@ -259,7 +259,7 @@ V.empty = () => {
   return `
 ${topBack('', [{ act: 'sheet-empty', icon: 'more_horiz', label: L('aria.more') }])}
 <div class="scroll" style="padding-top:0">
-  <div class="hero" style="height:262px">
+  <div class="hero cover" style="height:262px" data-act="view-image">
     ${c.url ? `<img src="${c.url}" alt="" style="opacity:.55">` : ''}
     <span class="stamp mono">${L('empty.stamp')}</span>
   </div>

@@ -187,9 +187,17 @@ svg.plus{width:64px;height:64px;color:var(--acc)}
 .ph .ms{opacity:.5}
 
 /* ---------- 图 ---------- */
-.hero{margin:0 -16px;height:286px;position:relative;background:var(--s2);overflow:hidden}
-.hero img{width:100%;height:100%;object-fit:cover;display:block}
+/* 详情页大图：整图显示，不裁。以前是固定 286px 高 + object-fit:cover，
+   横图上下切、竖图左右切，所以「点图片看不了完整的」就是从这里来的。
+   现在高度跟着图片比例走，太高再用 62vh 封顶（竖图不至于占满整屏出不去）。 */
+.hero{margin:0 -16px;position:relative;background:var(--s2);overflow:hidden;cursor:zoom-in}
+.hero img{max-width:100%;max-height:62vh;width:auto;height:auto;object-fit:contain;
+  display:block;margin:0 auto}
 .hero .scanline{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+/* 「读不出配方」那页的压暗头图：这里要铺满，不能跟着新规则缩成整图 */
+.hero.cover img{width:100%;height:100%;max-height:none;object-fit:cover;margin:0}
+/* 没有缩略图时的兜底高度，否则容器会塌成 0 */
+.hero .ph{height:180px}
 .hero .scanline::after{content:"";position:absolute;left:0;right:0;height:42%;top:-42%;
   background:linear-gradient(180deg,transparent,var(--acc-soft) 55%,rgba(242,255,89,.22) 96%,transparent);
   animation:scan 1.7s cubic-bezier(.45,0,.55,1) infinite}
@@ -257,6 +265,19 @@ html[lang="en"] .dk{--dk-w:66px;white-space:nowrap}
   box-shadow:var(--shadow);background:var(--solid-bg);color:var(--solid-fg);display:grid;place-items:center;
   cursor:pointer;pointer-events:auto;transition:transform .14s}
 .fab:active{transform:scale(.93)}
+
+/* ---------- 全屏看图 ---------- */
+/* 学微信预览：黑底、整图居中、点任意处退出（不做 1/1 计数，只有单张，显示反而多余）。
+   这里是独立一层（不跟 overlay/sheet 走），因为它要盖住一切，也允许整屏黑。 */
+.viewer{position:fixed;inset:0;z-index:200;background:#000;opacity:0;pointer-events:none;
+  transition:opacity .16s ease;display:grid;place-items:center;overscroll-behavior:contain;
+  /* 手指在上面滑动不要带动底下那页跟着滚，退出后位置就变了 */
+  touch-action:none}
+.viewer.on{opacity:1;pointer-events:auto}
+.viewer img{max-width:100vw;max-height:100%;width:auto;height:auto;object-fit:contain;display:block;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none;
+  animation:vin .18s cubic-bezier(.2,0,0,1)}
+@keyframes vin{from{transform:scale(.94);opacity:.55}to{transform:none;opacity:1}}
 
 /* ---------- 浮层 ---------- */
 .overlay{position:absolute;inset:0;background:var(--scrim);opacity:0;pointer-events:none;

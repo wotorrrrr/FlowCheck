@@ -85,14 +85,18 @@ function openSheet(html) {
 }
 
 function openDialog({ title, text, ok = L('common.ok'), cancel = L('common.cancel'), input = false, danger = false, onOk }) {
+  // 是否要输入框，只看 input 传没传，**不看它有没有内容**。
+  // 踩过：备注的提示文字被清成空串，input 就成了 ''，输入框整个不渲染，弹窗里打不了字。
+  const withInput = input !== false && input !== undefined && input !== null;
+  const ph = typeof input === 'string' ? input : '';
   $('dlg').innerHTML = `<h3>${title}</h3>${text ? `<p>${text}</p>` : ''}
-    ${input ? `<input id="dinput" placeholder="${input}" autocomplete="off">` : ''}
+    ${withInput ? `<input id="dinput" placeholder="${ph}" autocomplete="off">` : ''}
     <div class="acts"><div data-dlg="no">${cancel}</div>
     <div class="ok ${danger ? 'dg' : ''}" data-dlg="ok">${ok}</div></div>`;
   $('ovl').classList.add('on');
   $('dlg').classList.add('on');
   S.pending = onOk;
-  if (input) setTimeout(() => $('dinput') && $('dinput').focus(), 60);
+  if (withInput) setTimeout(() => $('dinput') && $('dinput').focus(), 60);
 }
 
 let toastTimer = null;
@@ -338,20 +342,6 @@ async function deliver(blob, name) {
   return 'download';
 }
 
-/* ---------------- 安装说明 ---------------- */
-
-function installHelp() {
-  const ua = navigator.userAgent;
-  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const standalone = S.standalone;
-  if (standalone) { toast(L('install.done')); return; }
-  openDialog({
-    title: L('install.title'),
-    text: ios ? L('install.ios') : L('install.android'),
-    ok: L('install.ok'), cancel: L('install.close'),
-  });
-}
-
 /* ---------------- 事件 ---------------- */
 
 document.addEventListener('click', async (e) => {
@@ -475,7 +465,7 @@ document.addEventListener('click', async (e) => {
       const shot = S.current && S.current.shot;
       if (!shot) break;
       openDialog({
-        title: L('note.title'), text: L('note.body'), input: L('note.ph'),
+        title: L('note.title'), text: '', input: L('note.ph'),
         ok: L('note.ok'),
         onOk: async () => {
           const v = ($('dinput') && $('dinput').value || '').trim();
@@ -551,7 +541,6 @@ document.addEventListener('click', async (e) => {
       });
       break;
 
-    case 'install-help': installHelp(); break;
 
     case 'skin': applySkin(arg); render(); break;
     case 'lang': applyLanguage(arg); render(); break;

@@ -1,4 +1,4 @@
-import { S, VERSION, AUTHOR, REPO } from './state.js';
+import { S, VERSION, AUTHOR, GH_USER, REPO } from './state.js';
 import { M } from './icons.js';
 import { L, Lw } from './i18n.js';
 import {
@@ -194,7 +194,7 @@ ${topBack('', [{ act: 'sheet-result', icon: 'more_horiz', label: L('aria.more') 
     <button class="ib" style="width:34px;height:34px" data-act="edit-note" aria-label="${L('aria.note')}">${M('edit', 's18')}</button>
   </div>
   <div class="card" style="padding:12px" data-act="edit-note">
-    <div class="b" style="color:${note ? 'var(--ink)' : 'var(--ink3)'}">${note ? esc(note) : L('result.notePh')}</div>
+    <div class="b" style="color:${note ? 'var(--ink)' : 'var(--ink3)'};display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${note ? esc(note) : L('result.notePh')}</div>
   </div>
 
   <div style="margin:24px 0 8px;display:flex;justify-content:space-between;align-items:center">
@@ -349,7 +349,7 @@ V.boards = () => {
   return `
 ${topBrand(L('boards.title'), [
     { act: 'open-search', icon: 'search', label: L('aria.search') },
-    { act: 'toggle-grid', icon: S.grid ? 'view_list' : 'grid_view', label: L('aria.layout') },
+    { act: 'toggle-grid', icon: S.grid ? 'view_bars' : 'grid_view', label: L('aria.layout') },
     { act: 'new-board', icon: 'add', label: L('aria.newBoard') },
   ])}
 <div class="scroll" style="padding-bottom:140px">
@@ -492,9 +492,27 @@ V.search = () => `
   <button class="ib" data-act="back" aria-label="${L('aria.back')}">${M('arrow_back')}</button>
   <input id="sbox" class="sbox" type="text" inputmode="search" autocomplete="off" spellcheck="false"
     placeholder="${L('search.ph')}" value="${esc(S.q)}" aria-label="${L('search.ph')}">
-  <button class="ib" data-act="search-clear" aria-label="${L('search.clear')}">${M('close')}</button>
+  <button class="ib" data-act="search-clear" aria-label="${L('search.clear')}" style="${S.q ? '' : 'visibility:hidden'}">${M('close')}</button>
 </div>
 <div class="scroll" style="padding-bottom:32px"><div id="sres">${searchBody()}</div></div>`;
+
+// 关于页那行 GitHub。
+// 网页里正常可点；APK 没有联网权限，点了只会在 WebView 里白屏，所以做成灰字不可点 —— 地址看得见，别让人点。
+function repoRow() {
+  const label = L('set.repo');
+  const name = esc(REPO.replace(/^https:\/\/github\.com\//, ''));
+  if (S.native) {
+    return `<div class="row" style="cursor:default">
+      <div class="row-main"><div class="b" style="color:var(--ink)">${label}</div></div>
+      <span class="mono" style="font-size:var(--fs-m);color:var(--ink3)">${name}</span>
+    </div>`;
+  }
+  return `<a class="row" href="${esc(REPO)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">
+      <div class="row-main"><div class="b" style="color:var(--ink)">${label}</div></div>
+      <span class="mono" style="font-size:var(--fs-m);color:var(--ink2)">${name}</span>
+      ${M('chevron_right', 's18')}
+    </a>`;
+}
 
 /* ============ 设置 ============ */
 V.settings = () => `
@@ -506,7 +524,6 @@ ${topBrand(L('set.title'), [])}
     <div class="row" style="cursor:default">
       <div class="row-main">
         <div class="b" style="color:var(--ink)">${L('set.theme')}</div>
-        <div class="m" style="margin-top:4px">${L('set.themeSub')}</div>
       </div>
       <div class="seg">
         <div class="${S.skin === 'dark' ? 'on' : ''}" data-act="skin" data-arg="dark">${M('dark_mode', 's16')}${L('set.dark')}</div>
@@ -516,7 +533,6 @@ ${topBrand(L('set.title'), [])}
     <div class="row" style="cursor:default">
       <div class="row-main">
         <div class="b" style="color:var(--ink)">${L('set.lang')}</div>
-        <div class="m" style="margin-top:4px">${L('set.langSub')}</div>
       </div>
       <div class="seg">
         <div class="${S.lang === 'zh' ? 'on' : ''}" data-act="lang" data-arg="zh">中文</div>
@@ -526,7 +542,6 @@ ${topBrand(L('set.title'), [])}
     <div class="row" style="cursor:default">
       <div class="row-main">
         <div class="b" style="color:var(--ink)">${L('set.mono')}</div>
-        <div class="m" style="margin-top:4px">${L('set.monoSub')}</div>
       </div>
       <button class="tog" data-act="toggle-mono" aria-label="${L('aria.mono')}"
         style="background:${S.mono ? 'var(--acc)' : 'var(--s3)'}">
@@ -560,17 +575,6 @@ ${topBrand(L('set.title'), [])}
     </div>
   </div>
 
-  <div style="margin:24px 0 8px"><span class="l">${L('set.install')}</span></div>
-  <div class="card">
-    <div class="row" data-act="install-help">
-      <div class="row-main">
-        <div class="b" style="color:var(--ink)">${L('set.toDesktop')}</div>
-        <div class="m" style="margin-top:4px">${S.standalone ? L('set.installed') : L('set.installSub')}</div>
-      </div>
-      ${M('chevron_right', 's18')}
-    </div>
-  </div>
-
   <div style="margin:24px 0 8px"><span class="l">${L('set.about')}</span></div>
   <div class="card">
     <div class="row" style="cursor:default">
@@ -584,21 +588,16 @@ ${topBrand(L('set.title'), [])}
         <div class="b" style="color:var(--ink)">${L('set.author')}</div>
       </div>
       <span style="font-size:var(--fs-b);color:var(--ink)">${esc(AUTHOR)}</span>
+      <span class="mono" style="font-size:var(--fs-m);color:var(--ink3)">@${esc(GH_USER)}</span>
     </div>
-    ${REPO ? `<div class="row" style="cursor:default">
-      <div class="row-main"><div class="b" style="color:var(--ink)">${L('set.repo')}</div></div>
-      <a href="${esc(REPO)}" target="_blank" rel="noopener" style="font-size:var(--fs-b);color:var(--ink2);text-decoration:none">GitHub</a>
-    </div>` : ''}
+    ${repoRow()}
     <div class="row" data-act="to-explain">
       <div class="row-main"><div class="b" style="color:var(--ink)">${L('set.why')}</div></div>
       ${M('chevron_right', 's18')}
     </div>
   </div>
 
-  <div style="margin-top:14px;padding:0 2px">
-    <div class="m" style="color:var(--ink3);line-height:1.75">${L('set.legal', { a: esc(AUTHOR) })}</div>
-    <div class="m" style="color:var(--ink3);line-height:1.75;margin-top:6px">${L('set.privacyLine')}</div>
-  </div>
+  <div class="m" style="color:var(--ink3);line-height:1.75;margin-top:16px;padding:0 2px">${L('set.legal', { a: esc(AUTHOR) })}</div>
 </div>
 ${dock(2, false)}`;
 

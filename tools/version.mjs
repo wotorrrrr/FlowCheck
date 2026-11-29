@@ -35,13 +35,34 @@ export function toCode(version) {
   return a * 10000 + b * 100 + c;
 }
 
+// 本地不是 git 仓库时，tag 只能从这儿读：
+// ship.mjs 打完 tag 会写一份 `.tag-cache.json`（同时 `--from-github` 也能拉一次）。
+// 为什么要这份缓存：构建不该依赖网络，断网也要能打出跟 tag 对得上的号。
+const CACHE = path.join(root, '.tag-cache.json');
+
+function readTagCache() {
+  try {
+    const c = JSON.parse(fs.readFileSync(CACHE, 'utf8'));
+    const v = String(c.version || '').replace(/^v/, '');
+    return /^\d+(\.\d+){1,2}$/.test(v) ? v : '';
+  } catch {
+    return '';
+  }
+}
+
 export function resolveVersion() {
   const base = JSON.parse(fs.readFileSync(path.join(root, 'version.json'), 'utf8'));
   let version = String(base.version || '1.0').replace(/^v/, '');
   let source = 'version.json';
 
   if (git(['rev-parse', '--is-inside-work-tree']) === '') {
-    return { version, code: toCode(version), source: 'version.json（这台机器还不是 git 仓库，认不到 tag）' };
+    // 不是 git 仓库：先认打完 tag 时留下的缓存，没有才退回 version.json。
+    // 退回 version.json 只是兜底——它跟 tag 对不上，只适合自测构建。
+    const cached = readTagCache();
+    if (cached) {
+      return { version: cached, code: toCode(cached), source: 'tag v' + cached + '（本地缓存，这台机器不是 git 仓库）' };
+    }
+    return { version, code: toCode(version), source: 'version.json（这台机器还不是 git 仓库，也没缓存 tag）' };
   }
 
   const ok = (t) => /^\d+(\.\d+){1,2}$/.test(t);
@@ -93,8 +114,40 @@ export function writeVersion() {
   return v;
 }
 
-// 直接跑（node tools/version.mjs）时把结果打出来看看
+// 从 GitHub 拉一次最新 tag，写进缓存。没网时不用它——ship.mjs 打完 tag 会自己写。
+export async function syncFromGithub(repo = 'wotorrrrr/FlowCheck') {
+  const res = await fetch(`https://api.github.com/repos/${repo}/tags?per_page=50`, {
+    headers: { 'user-agent': 'flowcheck-version', accept: 'application/vnd.github+json' },
+  });
+  if (!res.ok) throw new Error('GitHub 回了 ' + res.status);
+  const list = await res.json();
+  const tags = (Array.isArray(list) ? list : [])
+    .map((t) => String(t && t.name ? t.name : '').replace(/^v/, ''))
+    .filter((v) => /^\d+(\.\d+){1,2}$/.test(v));
+  if (!tags.length) throw new Error('仓库里没有可用的版本 tag');
+  tags.sort((a, b) => toCode(b) - toCode(a));
+  const version = tags[0];
+  fs.writeFileSync(
+    CACHE,
+    JSON.stringify({ version, tag: 'v' + version, fetchedAt: new Date().toISOString() }, null, 2) + '\n'
+  );
+  return version;
+}
+
+// 直接跑：node tools/version.mjs [--from-github] [--repo=owner/name]
 if (process.argv[1] && process.argv[1].endsWith('version.mjs')) {
+  const argv = process.argv.slice(2);
+  const repoArg = argv.find((a) => a.startsWith('--repo='));
+  const repo = repoArg ? repoArg.slice('--repo='.length) : 'wotorrrrr/FlowCheck';
+  if (argv.includes('--from-github')) {
+    try {
+      const v = await syncFromGithub(repo);
+      console.log('已从 GitHub 读到最新 tag v' + v + '，写进 .tag-cache.json');
+    } catch (e) {
+      console.log('拉 tag 失败：' + e.message + '（没网就等 ship.mjs 打完 tag 自动写）');
+      process.exitCode = 1;
+    }
+  }
   const v = writeVersion();
   console.log(`版本 ${v.version}  (versionCode ${v.code})  来源：${v.source}`);
 }

@@ -1,6 +1,11 @@
 # FlowCheck
 
-选一张图，看它自带的配方。
+> 选一张图，看它自带的配方。
+
+<!-- 维护说明（GitHub 上看不到这段注释）：
+     这份是代码层说明，维护人 = BUILD（见上一层 `../roles/BUILD.md`）。
+     项目入口、三角色分工、文档地图在 `../START-HERE.md`；本目录是 GitHub 仓库根，别把上层的 md 传上来。 -->
+
 
 出图软件会把配方写进图片文件里：底模、LoRA、提示词、步数，以及 ComfyUI 工作流的节点和数据。这个工具就是把它们读出来——识别图片自带的信息。
 
@@ -64,6 +69,7 @@ npx serve dist         # 或者任意静态服务器，不能用 file:// 打开
 npm test               # 52 项，含真图、假图、各种边界
 node tools/check.mjs   # 静态自检：图标名、按钮动作有没有对应实现
 node tools/audit-acts.mjs  # 按钮对账：模板里挂的动作 vs main.js 里的分支，死按钮退出码 1
+node tools/probe-note.mjs  # 备注能不能编辑：真点、真打字、真保存，顺便出 shots/20-备注-弹窗.png
 ```
 
 ## 打包 APK

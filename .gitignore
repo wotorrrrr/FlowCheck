@@ -21,3 +21,6 @@ android/keystore/keystore.properties
 .DS_Store
 Thumbs.db
 *.log
+
+# 本机缓存：打完 tag 时由 ship.mjs / version.mjs --from-github 写入，不进版本库
+.tag-cache.json

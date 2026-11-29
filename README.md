@@ -78,28 +78,6 @@ cd android && ./gradlew assembleRelease
 
 产物在 `android/app/build/outputs/apk/release/app-release.apk`。
 
-签名用的 keystore 在 `android/keystore/`，**已被 .gitignore 排除**。丢了它就没法再发能覆盖安装的新版本，务必备份。
-
-## 版本号只有一个来源
-
-不手改。谁说了算：
-
-1. 当前提交正好打在 GitHub 的 tag 上（`v1.0.1` / `1.0.1`）→ 用它，开头的 `v` 不算
-2. 在 tag 之后又提交、还没打新 tag → **沿用最近那个 tag**（退回旧号会让 `versionCode` 变小，手机不认）
-3. 一个 tag 都没有（或这台机器不是 git 仓库）→ 用 `version.json` 里那个数
-
-`npm run build` 时算一次，结果落到三处消费方，不用管：
-
-| 落点 | 谁读 |
-|---|---|
-| `src/app/version.gen.js` | 界面（设置 → 关于） |
-| `build-version.json` | `android/app/build.gradle`，作为 `versionName` / `versionCode` |
-| `package.json` 的 `version` | npm 自己看，顺手对齐 |
-
-`versionCode` 由版本换算，不是手写的：`1.0 → 10000`、`1.0.1 → 10001`、`1.2.3 → 10203`。安卓要求它只增不减，按号算就不会倒退，也不会撞号。
-
-发新版就两步：GitHub 打 tag → 本地 `git fetch --tags` 再 `npm run build`。产物版本自己就对上了。
-
 ## 目录
 
 ```
@@ -110,13 +88,6 @@ tools/        图标生成、无头浏览器截图、静态自检
 android/      Capacitor 套壳工程
 ```
 
-## 几条不能破的规矩
-
-- 界面不引任何在线资源（字体用系统字体 + 内联的 2.5KB 像素字，图标是内联 SVG），断网必须完整可用
-- 中英文两边必须同时加：缺一边会露 key，一眼看得见
-
 ## 许可
 
 MIT，全文见 [LICENSE](LICENSE)。版权所有 © 2026 wotor。
-
-作者、版权、许可和界面上的三行声明是同一份信息：名字只在 `src/app/state.js` 的 `AUTHOR` 常量里写一次。

@@ -1,0 +1,83 @@
+apply plugin: 'com.android.application'
+
+// 签名用的口令单独放一个文件，不进版本库（见 keystore/README）
+def ksProps = rootProject.file('keystore/keystore.properties')
+def hasKeystore = ksProps.exists()
+def ks = new Properties()
+if (hasKeystore) {
+    ksProps.withInputStream { ks.load(it) }
+}
+
+android {
+    namespace "com.flowcheck.app"
+    compileSdk rootProject.ext.compileSdkVersion
+    // 这台机器只装了 build-tools 35；不写死的话 AGP 会去下 34，国内源经常卡住
+    buildToolsVersion "35.0.0"
+
+    // 版本号不手写：npm run build 会按 GitHub tag（没有就用 version.json）算出
+    // 版本和 versionCode 写进 build-version.json，这里只负责读。
+    def vFile = rootProject.file('../build-version.json')
+    def vInfo = vFile.exists()
+        ? new groovy.json.JsonSlurper().parseText(vFile.text)
+        : [version: '1.0', code: 10000]
+
+    defaultConfig {
+        applicationId "com.flowcheck.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode (vInfo.code as Integer)
+        versionName (vInfo.version as String)
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        release {
+            if (hasKeystore) {
+                storeFile rootProject.file(ks['storeFile'])
+                storePassword ks['storePassword']
+                keyAlias ks['keyAlias']
+                keyPassword ks['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasKeystore) signingConfig signingConfigs.release
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

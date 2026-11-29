@@ -1,0 +1,147 @@
+// JPEG：参数一般写在 EXIF 里。
+// A1111 / Forge 放在 UserComment（0x9286），有的工具放在 ImageDescription（0x010E），
+// 还有的塞在 XMP 里。这三个都试。
+
+import { latin1, utf8, u16, u32 } from './format.js';
+
+export function parseIfd(b, off, le, out) {
+  if (off + 2 > b.length) return;
+  const count = u16(b, off, le);
+  if (count > 512) return;
+
+  for (let i = 0; i < count; i++) {
+    const e = off + 2 + i * 12;
+    if (e + 12 > b.length) return;
+    const tag = u16(b, e, le);
+    const type = u16(b, e + 2, le);
+    const num = u32(b, e + 4, le);
+    const sizes = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 };
+    const unit = sizes[type] || 1;
+    const total = unit * num;
+
+    let start;
+    if (total <= 4) start = e + 8;
+    else start = u32(b, e + 8, le);
+    if (start < 0 || start + total > b.length) continue;
+
+    if (tag === 0x8769) {
+      // 指向 Exif 子表
+      const sub = u32(b, e + 8, le);
+      parseIfd(b, sub, le, out);
+    } else if (tag === 0x010e || tag === 0x9286 || tag === 0x9c9b || tag === 0x9c9c) {
+      out.push({ tag, type, bytes: b.subarray(start, start + total) });
+    }
+  }
+}
+
+// UserComment 前面有 8 个字节说明编码方式，各家写得不一样，所以挨个试一遍，
+// 谁解出来像参数就用谁
+export function decodeLoose(bytes) {
+  let body = bytes;
+  if (body.length > 8) {
+    const head = latin1(body.subarray(0, 8));
+    if (/^(ASCII|UNICODE|JIS|UTF8)/i.test(head)) body = body.subarray(8);
+    else if (body.subarray(0, 8).every((x) => x === 0)) body = body.subarray(8);
+  }
+
+  const candidates = [];
+  const looksLikeText = (s) => {
+    if (!s || s.length < 8) return -1;
+    let score = 0;
+    if (/Negative prompt:/i.test(s)) score += 6;
+    if (/Steps:\s*\d+/i.test(s)) score += 6;
+    if (/Sampler:/i.test(s)) score += 4;
+    if (/Seed:\s*\d+/i.test(s)) score += 2;
+    if (/["'][^"']{2,}/.test(s)) score += 2;      // ComfyUI 那种带引号
+    const printable = (s.match(/[\x20-\x7e\u3000-\u9fff\uff00-\uffef]/g) || []).length;
+    score += Math.min(4, printable / Math.max(1, s.length) * 4);
+    return score;
+  };
+
+  const tryDecode = (fn) => {
+    try {
+      const s = fn();
+      if (s && !/\uFFFD{3,}/.test(s)) candidates.push(s);
+    } catch (e) { /* 忽略 */ }
+  };
+
+  tryDecode(() => new TextDecoder('utf-16be').decode(body));
+  tryDecode(() => new TextDecoder('utf-16le').decode(body));
+  tryDecode(() => new TextDecoder('utf-8').decode(body));
+  tryDecode(() => latin1(body));
+
+  candidates.sort((a, b) => looksLikeText(b) - looksLikeText(a));
+  return candidates.length ? candidates[0].replace(/\u0000+$/, '').trim() : '';
+}
+
+export async function readJpeg(file, read) {
+  const texts = {};
+  const warnings = [];
+  const chunks = [];
+  let pos = 2;
+
+  while (pos + 4 <= file.size) {
+    const hdr = await read(pos, 4);
+    if (hdr.length < 4) break;
+    if (hdr[0] !== 0xff) break;
+
+    const marker = hdr[1];
+    if (marker === 0xd9 || marker === 0xda) break; // 图像数据开始，后面没有参数了
+
+    const len = (hdr[2] << 8) | hdr[3];
+    if (len < 2) break;
+    chunks.push('FF' + marker.toString(16).toUpperCase());
+
+    if (marker >= 0xe1 && marker <= 0xef) {
+      const seg = await read(pos + 4, Math.min(len - 2, 4 * 1024 * 1024));
+      const head16 = latin1(seg.subarray(0, 16));
+
+      // EXIF 段有两种写法：带 "Exif\0\0" 头的，和直接就是 TIFF 块的（Pillow 就写这种）
+      let tiff = null;
+      if (head16.startsWith('Exif')) tiff = seg.subarray(6);
+      else if (head16.startsWith('II*\u0000') || head16.startsWith('MM\u0000*')) tiff = seg;
+
+      if (tiff && tiff.length > 8) {
+        const found = [];
+        try {
+          // 字节序必须从 TIFF 头里读，不能两种都试 —— 试错的那次会把垃圾当标签读进来
+          const le = latin1(tiff.subarray(0, 2)) === 'II';
+          parseIfd(tiff, u32(tiff, 4, le), le, found);
+        } catch (e) {
+          warnings.push('EXIF 读了一半就断了');
+        }
+        for (const f of found) {
+          const text = decodeLoose(f.bytes);
+          if (!text) continue;
+          if (f.tag === 0x9286) texts.UserComment = text;
+          else if (f.tag === 0x010e) texts.ImageDescription = text;
+          else texts['0x' + f.tag.toString(16)] = text;
+        }
+      } else if (head16.indexOf('http://ns.adobe.com/xap') !== -1) {
+        const xmp = latin1(seg);
+        texts.XMP = xmp;
+      }
+    }
+
+    pos += 2 + len;
+  }
+
+  return { texts, chunks, warnings };
+}
+
+// 最后一道兜底：有些容器我们没解析，但参数是明文的，直接在文件里找
+export async function sniffPlainText(file, read, limit = 512 * 1024) {
+  const buf = await read(0, Math.min(file.size, limit));
+  const s = latin1(buf);
+  for (const marker of ['Negative prompt:', 'Steps:']) {
+    const i = s.indexOf(marker);
+    if (i > -1) {
+      const from = Math.max(0, s.lastIndexOf('\n', i) + 1);
+      const tail = s.slice(from, from + 64 * 1024);
+      // 截到文件尾部的杂物之前
+      const cut = tail.search(/[\u0000-\u0008]/);
+      return (cut > -1 ? tail.slice(0, cut) : tail).trim();
+    }
+  }
+  return '';
+}

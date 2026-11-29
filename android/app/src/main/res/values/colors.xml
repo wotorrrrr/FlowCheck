@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 界面底色。启动瞬间和深色主题同一个颜色，不会闪白。 -->
+    <color name="appBackground">#090909</color>
+    <color name="colorPrimary">#090909</color>
+    <color name="colorPrimaryDark">#000000</color>
+    <color name="colorAccent">#F2FF59</color>
+    <color name="ic_launcher_background">#0A0A0A</color>
+</resources>

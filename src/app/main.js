@@ -1,0 +1,741 @@
+import './styles.css';
+import { S, VERSION } from './state.js';
+import { V, searchBody } from './views.js';
+import { M } from './icons.js';
+import { db, uid } from './db.js';
+import { readRecipe, STATUS } from '../core/read.js';
+import {
+  makeThumb, sizeOf, thumbUrl, dropThumbUrl, formatTag, copyText,
+  recipeText, fmtBytes, loadBitmap, timeOf, dayLabel,
+} from './util.js';
+import { renderCard } from './card.js';
+import { L, applyLang } from './i18n.js';
+import { App as CapApp } from '@capacitor/app';
+
+const $ = (id) => document.getElementById(id);
+const app = () => $('app');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------------- 渲染 ---------------- */
+
+let lastView = null;
+
+function render() {
+  const host = app();
+  const oldScroll = host.querySelector('.scroll');
+  const sameView = lastView === S.view;
+  const top = sameView && oldScroll ? oldScroll.scrollTop : 0;
+
+  host.innerHTML = (V[S.view] || V.home)();
+
+  const ns = host.querySelector('.scroll');
+  if (ns) ns.scrollTop = top;
+
+  if (!sameView) {
+    host.classList.remove('in');
+    void host.offsetWidth;
+    host.classList.add('in');
+    lastView = S.view;
+  }
+}
+
+function go(view, d = {}) {
+  S.stack.push({ v: S.view, d: S.d });
+  S.view = view;
+  S.d = d;
+  S.params = false;
+  S.promptOpen = false;
+  S.negOpen = false;
+  render();
+}
+
+function back() {
+  closeAll();
+  const p = S.stack.pop();
+  if (p) { S.view = p.v; S.d = p.d; } else { S.view = 'home'; }
+  S.params = false;
+  S.promptOpen = false;
+  render();
+}
+
+function tab(view) {
+  closeAll();
+  S.stack = [];
+  S.d = {};
+  S.q = '';
+  S.view = view;
+  S.params = false;
+  S.promptOpen = false;
+  render();
+}
+
+/* ---------------- 浮层 ---------------- */
+
+function closeAll() {
+  $('ovl').classList.remove('on');
+  $('sheet').classList.remove('on');
+  $('dlg').classList.remove('on');
+  S.pending = null;
+}
+
+function openSheet(html) {
+  $('sheet').innerHTML = `<div class="handle"></div>` + html;
+  $('ovl').classList.add('on');
+  $('sheet').classList.add('on');
+}
+
+function openDialog({ title, text, ok = L('common.ok'), cancel = L('common.cancel'), input = false, danger = false, onOk }) {
+  $('dlg').innerHTML = `<h3>${title}</h3>${text ? `<p>${text}</p>` : ''}
+    ${input ? `<input id="dinput" placeholder="${input}" autocomplete="off">` : ''}
+    <div class="acts"><div data-dlg="no">${cancel}</div>
+    <div class="ok ${danger ? 'dg' : ''}" data-dlg="ok">${ok}</div></div>`;
+  $('ovl').classList.add('on');
+  $('dlg').classList.add('on');
+  S.pending = onOk;
+  if (input) setTimeout(() => $('dinput') && $('dinput').focus(), 60);
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 1800);
+}
+
+/* ---------------- 主题 / 设置 ---------------- */
+
+const meed = (q) => window.matchMedia && window.matchMedia(q).matches;
+
+function applySkin(k, save = true) {
+  S.skin = k;
+  document.body.dataset.skin = k;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', k === 'dark' ? '#090909' : '#FFFFFF');
+  if (save) db.set('skin', k);
+}
+
+function applyMono(on, save = true) {
+  S.mono = on;
+  document.body.classList.toggle('nosans', !on);
+  if (save) db.set('mono', on);
+}
+
+async function applyLanguage(k, save = true) {
+  applyLang(k);
+  if (save) db.set('lang', k);
+}
+
+async function refreshCache() {
+  S.cache = await db.usage();
+}
+
+/* ---------------- 读图 ---------------- */
+
+function setStep(n) { S.parseStep = n; if (S.view === 'parsing') render(); }
+
+async function handleFile(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type) && !/\.(png|jpe?g|webp)$/i.test(file.name || '')) {
+    toast(L('pick.notImage'));
+    return;
+  }
+
+  if (S.current && S.current.liveUrl) {
+    URL.revokeObjectURL(S.current.liveUrl);
+    S.current.liveUrl = null;
+  }
+
+  const url = URL.createObjectURL(file);
+  S.pending = { url, name: file.name };
+  S.parseStep = 0;
+  if (S.view !== 'parsing') { S.stack.push({ v: S.view, d: S.d }); S.view = 'parsing'; }
+  render();
+
+  const t0 = Date.now();
+  await sleep(160);
+  setStep(1);
+
+  let res;
+  try {
+    res = await readRecipe(file);
+  } catch (e) {
+    res = { recipe: { status: STATUS.ERROR, source: 'none', loras: [], extras: {}, warnings: [L('err.read') + (e && e.message ? e.message : e)] } };
+  }
+
+  setStep(2);
+  await sleep(140);
+  setStep(3);
+
+  const recipe = res.recipe || { status: STATUS.MISSING, loras: [], extras: {}, warnings: [] };
+  const hasRecipe = recipe.status === STATUS.FOUND || recipe.status === STATUS.PARTIAL;
+
+  let thumb = null;
+  try { thumb = await makeThumb(file); } catch (e) { thumb = null; }
+
+  let dims = { w: res.width || null, h: res.height || null };
+  if (!dims.w || !dims.h) {
+    try { dims = await sizeOf(file); } catch (e) { /* 读不出就算了 */ }
+  }
+  if (!dims.w) { dims.w = recipe.extras && recipe.extras.width || null; dims.h = recipe.extras && recipe.extras.height || null; }
+
+  const fp = `${file.name}|${file.size}|${file.lastModified}`;
+  const old = S.shots.find((s) => s.fp === fp);
+  const shot = {
+    id: old ? old.id : uid(),
+    fp,
+    name: file.name || L('file.untitled'),
+    size: file.size || 0,
+    type: file.type || '',
+    format: formatTag(file, res.format),
+    w: dims.w, h: dims.h,
+    addedAt: Date.now(),
+    hasRecipe,
+    status: recipe.status,
+    recipe,
+    thumb,
+    note: old ? old.note || '' : '',
+    boardId: old ? old.boardId || null : null,
+  };
+
+  try { await db.putShot(shot); } catch (e) { console.warn('存历史失败', e); }
+  S.shots = [shot, ...S.shots.filter((s) => s.id !== shot.id)];
+  await refreshCache();
+
+  if (Date.now() - t0 < 520) await sleep(520 - (Date.now() - t0));
+
+  S.current = { shot, recipe, url: thumb ? thumbUrl(shot) : url, liveUrl: url, file };
+  S.params = false;
+  S.promptOpen = false;
+  S.view = hasRecipe ? 'result' : 'empty';
+  render();
+}
+
+function openShot(id) {
+  const shot = S.shots.find((s) => s.id === id);
+  if (!shot) return;
+  if (S.current && S.current.liveUrl) { URL.revokeObjectURL(S.current.liveUrl); S.current.liveUrl = null; }
+  S.current = {
+    shot,
+    recipe: shot.recipe || { status: STATUS.MISSING, loras: [], extras: {}, warnings: [] },
+    url: shot.thumb ? thumbUrl(shot) : '',
+    liveUrl: null,
+    file: null,
+  };
+  S.params = false;
+  S.promptOpen = false;
+  if (S.view === 'parsing') { S.view = shot.hasRecipe ? 'result' : 'empty'; render(); return; }
+  S.stack.push({ v: S.view, d: S.d });
+  S.view = shot.hasRecipe ? 'result' : 'empty';
+  render();
+}
+
+/* ---------------- 图板 ---------------- */
+
+function boardSheet() {
+  if (!S.boards.length) {
+    openDialog({
+      title: L('boards.first'), text: L('boards.firstBody'), input: L('boards.namePh'), ok: L('boards.createPut'),
+      onOk: async () => {
+        const n = ($('dinput') && $('dinput').value || '').trim();
+        if (!n) { toast(L('boards.needName')); return; }
+        const b = { id: uid(), name: n, createdAt: Date.now() };
+        S.boards.push(b);
+        await db.putBoard(b);
+        await assignBoard(b);
+      },
+    });
+    return;
+  }
+  openSheet(`<div class="sh-t">${L('boards.saveTo')}</div>
+    <button class="item" data-board="new" style="color:var(--acc)">${M('add')}<div style="flex:1">${L('boards.new')}</div></button>
+    ${S.boards.map((b) => {
+    const bs = S.shots.filter((s) => s.boardId === b.id);
+    return `<button class="item" data-board="${b.id}">
+      <div class="covers ${bs.length === 1 ? 'solo' : bs.length === 2 ? 'duo' : ''}">${(bs.length ? (bs.length <= 2 ? bs : [0, 1, 2, 3].map((i) => bs[i % bs.length])) : [null, null, null, null]).map((s) => `<i>${s && s.thumb ? `<img src="${thumbUrl(s)}" alt="">` : ''}</i>`).join('')}</div>
+      <div style="flex:1">${b.name}</div>
+      <span class="mono" style="font-size:var(--fs-m);color:var(--ink3)">${bs.length}</span>
+    </button>`;
+  }).join('')}`);
+}
+
+async function assignBoard(b) {
+  const c = S.current;
+  if (!c) return;
+  const shot = { ...c.shot, boardId: b.id };
+  c.shot = shot;
+  S.shots = S.shots.map((s) => (s.id === shot.id ? shot : s));
+  await db.putShot(shot);
+  closeAll();
+  toast(L('boards.savedTo', { n: b.name }));
+  setTimeout(() => { S.view = 'boards'; S.stack = []; render(); }, 700);
+}
+
+/* ---------------- 参数卡 ---------------- */
+
+async function buildCard() {
+  const c = S.current;
+  if (!c) return null;
+  let img = null;
+  if (c.file) {
+    try { img = await loadBitmap(c.file); } catch (e) { img = null; }
+  }
+  if (!img && c.shot.thumb) { try { img = await loadBitmap(c.shot.thumb); } catch (e) { img = null; } }
+  return renderCard({ shot: c.shot, recipe: c.recipe, image: img });
+}
+
+function saveBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+
+// 手机上的 WebView 不认 a[download]。三条路，按环境挑：
+//   ① 装成 App（APK）：走系统文件+分享，写进缓存目录再调系统分享面板
+//   ② 手机浏览器：能用 navigator.share 就分享，系统会让人选"存到相册"
+//   ③ 电脑：老实下载
+const mobileish = () => S.native || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => reject(r.error || new Error('read failed'));
+    r.readAsDataURL(blob);
+  });
+}
+
+async function deliverNative(blob, name) {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  const { Share } = await import('@capacitor/share');
+  const data = await blobToBase64(blob);
+  const out = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache, recursive: true });
+  await Share.share({ title: 'FlowCheck', url: out.uri });
+  return 'share';
+}
+
+async function deliver(blob, name) {
+  if (S.native) {
+    try { return await deliverNative(blob, name); } catch (e) {
+      if (e && e.name === 'AbortError') return 'cancel';
+      // 插件没装上或系统拒了，退回下载，别让人以为点了没反应
+      console.warn('原生分享失败，退回下载', e);
+    }
+  }
+  if (mobileish() && navigator.canShare) {
+    const file = new File([blob], name, { type: 'image/png' });
+    if (navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return 'share'; } catch (e) {
+        if (e && e.name === 'AbortError') return 'cancel';
+      }
+    }
+  }
+  saveBlob(blob, name);
+  return 'download';
+}
+
+/* ---------------- 安装说明 ---------------- */
+
+function installHelp() {
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = S.standalone;
+  if (standalone) { toast(L('install.done')); return; }
+  openDialog({
+    title: L('install.title'),
+    text: ios ? L('install.ios') : L('install.android'),
+    ok: L('install.ok'), cancel: L('install.close'),
+  });
+}
+
+/* ---------------- 事件 ---------------- */
+
+document.addEventListener('click', async (e) => {
+  if (e.target.id === 'ovl') { closeAll(); return; }
+
+  const bd = e.target.closest('[data-board]');
+  if (bd) {
+    const id = bd.dataset.board;
+    if (id === 'new') {
+      closeAll();
+      setTimeout(() => openDialog({
+        title: L('boards.new'), input: L('boards.namePh'), ok: L('boards.createPut'),
+        onOk: async () => {
+          const n = ($('dinput') && $('dinput').value || '').trim();
+          if (!n) { toast(L('boards.needName')); return; }
+          const b = { id: uid(), name: n, createdAt: Date.now() };
+          S.boards.push(b);
+          await db.putBoard(b);
+          await assignBoard(b);
+        },
+      }), 140);
+    } else {
+      const b = S.boards.find((x) => x.id === id);
+      if (b) await assignBoard(b);
+    }
+    return;
+  }
+
+  const sh = e.target.closest('[data-sheet]');
+  if (sh) {
+    const id = sh.dataset.sheet;
+    closeAll();
+    setTimeout(() => runSheet(id), 140);
+    return;
+  }
+
+  const dg = e.target.closest('[data-dlg]');
+  if (dg) {
+    const ok = dg.dataset.dlg === 'ok';
+    const fn = S.pending;
+    if (ok && fn) fn();
+    closeAll();
+    return;
+  }
+
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const a = el.dataset.act;
+  const arg = el.dataset.arg;
+
+  switch (a) {
+    case 'back': back(); break;
+    case 'tab-home': tab('home'); break;
+    case 'tab-boards': tab('boards'); break;
+    case 'tab-set': tab('settings'); break;
+    case 'to-explain': go('explain'); break;
+
+    case 'pick': $('filepick').click(); break;
+    case 'pick-file': $('filepick2').click(); break;
+    case 'cancel-parse': back(); break;
+
+    case 'open-history': go('history'); break;
+    case 'open-shot': openShot(arg); break;
+
+    case 'clear-hist':
+      openDialog({
+        title: L('history.clear'), text: L('history.clearSub'), ok: L('history.clearOk'), danger: true,
+        onOk: async () => {
+          for (const s of S.shots) dropThumbUrl(s.id);
+          await db.clearShots();
+          S.shots = [];
+          await refreshCache();
+          render();
+          toast(L('history.cleared'));
+        },
+      });
+      break;
+
+    case 'open-board': go('board', { id: arg }); break;
+    case 'open-search':
+      go('search');
+      setTimeout(() => { const i = $('sbox'); if (i) i.focus(); }, 130);
+      break;
+    case 'search-clear':
+      S.q = '';
+      if ($('sbox')) { $('sbox').value = ''; $('sbox').focus(); }
+      if ($('sres')) $('sres').innerHTML = searchBody();
+      break;
+    case 'chip': S.chip = arg; render(); break;
+    case 'toggle-grid': S.grid = !S.grid; render(); break;
+
+    case 'new-board':
+      openDialog({
+        title: L('boards.new'), input: L('boards.namePh'), ok: L('boards.create'),
+        onOk: async () => {
+          const n = ($('dinput') && $('dinput').value || '').trim();
+          if (!n) { toast(L('boards.needName')); return; }
+          const b = { id: uid(), name: n, createdAt: Date.now() };
+          S.boards.push(b);
+          await db.putBoard(b);
+          render();
+          toast(L('boards.created'));
+        },
+      });
+      break;
+
+    case 'toggle-prompt': S.promptOpen = !S.promptOpen; render(); break;
+    case 'toggle-params': S.params = !S.params; render(); break;
+    case 'toggle-neg': S.negOpen = !S.negOpen; render(); break;
+
+    case 'copy': {
+      const t = recipeText(S.current && S.current.recipe, { name: S.current && S.current.shot.name });
+      const ok = await copyText(t);
+      toast(ok ? L('sheet.copiedShort') : L('common.copyFail'));
+      break;
+    }
+
+    case 'save': boardSheet(); break;
+
+    case 'edit-note': {
+      const shot = S.current && S.current.shot;
+      if (!shot) break;
+      openDialog({
+        title: L('note.title'), text: L('note.body'), input: L('note.ph'),
+        ok: L('note.ok'),
+        onOk: async () => {
+          const v = ($('dinput') && $('dinput').value || '').trim();
+          const next = { ...shot, note: v };
+          S.current.shot = next;
+          S.shots = S.shots.map((s) => (s.id === next.id ? next : s));
+          await db.putShot(next);
+          render();
+          toast(L('note.saved'));
+        },
+      });
+      const inp = $('dinput');
+      if (inp) inp.value = shot.note || '';
+      break;
+    }
+
+    case 'sheet-result':
+      openSheet(`<div class="sh-t">${L('sheet.this')}</div>
+        <button class="item" data-sheet="copy">${M('content_copy')}<div style="flex:1">${L('sheet.copyAll')}</div></button>
+        <button class="item" data-sheet="card">${M('image')}<div style="flex:1">${L('sheet.card')}</div></button>
+        <button class="item" data-sheet="share">${M('ios_share')}<div style="flex:1">${L('sheet.share')}</div></button>
+        <button class="item danger" data-sheet="del">${M('delete')}<div style="flex:1">${L('sheet.del')}</div></button>`);
+      break;
+
+    case 'sheet-empty':
+      openSheet(`<div class="sh-t">${L('sheet.this')}</div>
+        <button class="item" data-sheet="explain">${M('help')}<div style="flex:1">${L('sheet.why')}</div></button>
+        <button class="item" data-sheet="fileagain">${M('refresh')}<div style="flex:1">${L('sheet.fileagain')}</div></button>
+        <button class="item danger" data-sheet="del">${M('delete')}<div style="flex:1">${L('sheet.del')}</div></button>`);
+      break;
+
+    case 'sheet-board': {
+      const b = S.boards.find((x) => x.id === S.d.id);
+      if (!b) break;
+      openSheet(`<div class="sh-t">${b.name}</div>
+        <button class="item" data-sheet="rename">${M('edit')}<div style="flex:1">${L('boards.rename')}</div></button>
+        <button class="item danger" data-sheet="delboard">${M('delete')}<div style="flex:1">${L('boards.delBoard')}</div></button>`);
+      break;
+    }
+
+    case 'ask-cache':
+      openDialog({
+        title: L('set.clearAsk'),
+        text: L('set.clearBody', { n: fmtBytes(S.cache.bytes) }),
+        ok: L('set.clearOk'),
+        onOk: async () => {
+          for (const s of S.shots) dropThumbUrl(s.id);
+          await db.clearThumbs();
+          S.shots = S.shots.map((s) => ({ ...s, thumb: null }));
+          await refreshCache();
+          render();
+          toast(L('set.cleared'));
+        },
+      });
+      break;
+
+    case 'ask-wipe':
+      openDialog({
+        title: L('set.wipeAsk'),
+        text: L('set.wipeBody'),
+        ok: L('set.wipeOk'), danger: true,
+        onOk: async () => {
+          for (const s of S.shots) dropThumbUrl(s.id);
+          await db.clearShots();
+          for (const b of S.boards) await db.delBoard(b.id);
+          S.shots = [];
+          S.boards = [];
+          S.current = null;
+          await refreshCache();
+          tab('home');
+          toast(L('history.cleared'));
+        },
+      });
+      break;
+
+    case 'install-help': installHelp(); break;
+
+    case 'skin': applySkin(arg); render(); break;
+    case 'lang': applyLanguage(arg); render(); break;
+    case 'toggle-mono': applyMono(!S.mono); render(); break;
+  }
+});
+
+async function runSheet(id) {
+  const c = S.current;
+  if (id === 'copy') {
+    const t = recipeText(c && c.recipe, { name: c && c.shot.name });
+    const ok = await copyText(t);
+    toast(ok ? L('sheet.copied') : L('common.copyFail'));
+    return;
+  }
+  if (id === 'explain') { go('explain'); return; }
+  if (id === 'fileagain') { $('filepick2').click(); return; }
+
+  if (id === 'card' || id === 'share') {
+    toast(L('sheet.cardGen'));
+    const blob = await buildCard();
+    if (!blob) { toast(L('sheet.cardFail')); return; }
+    const name = (c && c.shot.name ? c.shot.name.replace(/\.[^.]+$/, '') : 'flowcheck') + '-card.png';
+    const how = await deliver(blob, name);
+    if (how === 'download') toast(L('sheet.cardSaved'));
+    else if (how === 'share') toast(L('sheet.cardShared'));
+    return;
+  }
+
+  if (id === 'rename') {
+    const b = S.boards.find((x) => x.id === S.d.id);
+    if (!b) return;
+    openDialog({
+      title: L('boards.rename'), input: L('boards.newName'), ok: L('common.ok'),
+      onOk: async () => {
+        const n = ($('dinput') && $('dinput').value || '').trim();
+        if (!n) { toast(L('boards.needName')); return; }
+        b.name = n;
+        await db.putBoard(b);
+        render();
+        toast(L('boards.renamed'));
+      },
+    });
+    const inp = $('dinput');
+    if (inp) inp.value = b.name;
+    return;
+  }
+
+  if (id === 'delboard') {
+    const b = S.boards.find((x) => x.id === S.d.id);
+    if (!b) return;
+    openDialog({
+      title: L('boards.delAsk'), text: L('boards.delBody'), ok: L('boards.delBoard'), danger: true,
+      onOk: async () => {
+        await db.delBoard(b.id);
+        S.boards = S.boards.filter((x) => x.id !== b.id);
+        S.shots = S.shots.map((s) => (s.boardId === b.id ? { ...s, boardId: null } : s));
+        S.stack = [];
+        S.view = 'boards';
+        render();
+        toast(L('boards.deleted'));
+      },
+    });
+    return;
+  }
+
+  if (id === 'del') {
+    openDialog({
+      title: L('sheet.delAsk'), text: L('sheet.delBody'), ok: L('sheet.del'), danger: true,
+      onOk: async () => {
+        const shot = c && c.shot;
+        if (shot) {
+          await db.delShot(shot.id);
+          dropThumbUrl(shot.id);
+          S.shots = S.shots.filter((s) => s.id !== shot.id);
+          S.current = null;
+          await refreshCache();
+        }
+        back();
+        toast(L('sheet.deleted'));
+      },
+    });
+  }
+}
+
+/* ---------------- 拖拽 / 粘贴 ---------------- */
+
+const shell = $('shell');
+
+shell.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+  e.preventDefault();
+  const p = $('picker');
+  if (p) p.classList.add('drag');
+});
+shell.addEventListener('dragleave', () => {
+  const p = $('picker');
+  if (p) p.classList.remove('drag');
+});
+shell.addEventListener('drop', (e) => {
+  if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  const p = $('picker');
+  if (p) p.classList.remove('drag');
+  handleFile(e.dataTransfer.files[0]);
+});
+
+// 搜索框：输入时只重画结果区，输入框本身不动 —— 不然每敲一个字就丢焦点
+let composing = false;
+document.addEventListener('compositionstart', (e) => {
+  if (e.target && e.target.id === 'sbox') composing = true;
+});
+document.addEventListener('compositionend', (e) => {
+  if (!e.target || e.target.id !== 'sbox') return;
+  composing = false;
+  S.q = e.target.value;
+  const box = $('sres');
+  if (box) box.innerHTML = searchBody();
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (!t || t.id !== 'sbox' || composing) return;
+  S.q = t.value;
+  const box = $('sres');
+  if (box) box.innerHTML = searchBody();
+});
+
+document.addEventListener('paste', (e) => {
+  const items = (e.clipboardData && e.clipboardData.items) || [];
+  for (const it of items) {
+    if (it.type && it.type.startsWith('image/')) {
+      const f = it.getAsFile();
+      if (f) { handleFile(f); break; }
+    }
+  }
+});
+
+['filepick', 'filepick2'].forEach((id) => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener('change', () => {
+    const f = el.files && el.files[0];
+    el.value = '';
+    if (f) handleFile(f);
+  });
+});
+
+/* ---------------- 启动 ---------------- */
+
+(async function boot() {
+  // 主题：先按上次选的，没有就跟系统
+  const skin = await db.get('skin', null);
+  applySkin(skin || (meed('(prefers-color-scheme: light)') ? 'light' : 'dark'), false);
+  const mono = await db.get('mono', true);
+  applyMono(mono !== false, false);
+  // 语言：没选过就跟系统；系统不是中文就用英文
+  const saved = await db.get('lang', null);
+  applyLanguage(saved || (/^zh/i.test(navigator.language || '') ? 'zh' : 'en'), false);
+
+  S.standalone = meed('(display-mode: standalone)') || window.navigator.standalone === true;
+  S.native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+
+  try {
+    S.shots = await db.allShots();
+    S.boards = await db.allBoards();
+  } catch (e) {
+    console.warn('读本地数据失败', e);
+  }
+  await refreshCache();
+  render();
+
+  // 安卓实体返回键：先关浮层，再退一屏，回到首页才真的退出
+  const isNative = S.native;
+  if (isNative) {
+    CapApp.addListener('backButton', () => {
+      if ($('sheet').classList.contains('on') || $('dlg').classList.contains('on')) { closeAll(); return; }
+      if (S.view !== 'home') { back(); return; }
+      CapApp.exitApp();
+    });
+  }
+
+  // 装成 APK 时不需要 Service Worker：文件本来就在本机，而且 APK 不申请联网权限，
+  // 注册缓存反而多一层可能出错的东西。浏览器里才注册。
+  if (!S.native && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    try { await navigator.serviceWorker.register('sw.js'); } catch (e) { /* 离线就降级 */ }
+  }
+})();

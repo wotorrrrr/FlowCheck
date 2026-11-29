@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>FlowCheck</title>
+<meta name="theme-color" content="#090909">
+<meta name="description" content="选一张图，读出它自带的 ComfyUI 配方：节点、参数、提示词和数据。">
+<meta name="author" content="wotor">
+<meta name="color-scheme" content="dark light">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FlowCheck">
+<style>/*__CSS__*/</style>
+</head>
+<body data-skin="dark">
+<div id="shell">
+  <div id="app"></div>
+  <div class="overlay" id="ovl"></div>
+  <div class="sheet" id="sheet"></div>
+  <div class="dialog" id="dlg"></div>
+  <div class="toast" id="toast"></div>
+  <input type="file" id="filepick" accept="image/*"
+    style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none">
+  <input type="file" id="filepick2" accept=".png,.jpg,.jpeg,.webp"
+    style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none">
+</div>
+<script>/*__JS__*/</script>
+</body>
+</html>

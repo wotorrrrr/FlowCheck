@@ -1,0 +1,23 @@
+# 依赖
+node_modules/
+
+# 构建产物（用 npm run build 随时能重新生成）
+dist/
+
+# 测试截图和下载的图
+shots/
+
+# 安卓构建缓存
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# 签名文件：绝对不要进版本库
+android/keystore/*.jks
+android/keystore/keystore.properties
+
+# 系统杂物
+.DS_Store
+Thumbs.db
+*.log

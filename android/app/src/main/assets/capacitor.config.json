@@ -1,0 +1,14 @@
+{
+	"appId": "com.flowcheck.app",
+	"appName": "FlowCheck",
+	"webDir": "dist",
+	"android": {
+		"backgroundColor": "#090909",
+		"allowMixedContent": false,
+		"captureInput": false,
+		"webContentsDebuggingEnabled": false
+	},
+	"server": {
+		"androidScheme": "https"
+	}
+}

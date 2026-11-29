@@ -46,7 +46,7 @@
 
 | 用法 | 怎么来 |
 |---|---|
-| 安卓 APK | 到 Releases 下载 `FlowCheck-1.0.1.apk`，装的时候允许「未知来源」 |
+| 安卓 APK | 到 [Releases](https://github.com/wotorrrrr/FlowCheck/releases) 下载最新的 `.apk`，装的时候允许「未知来源」 |
 | iPhone / 电脑 | 打开网页版 → 分享 → 添加到主屏幕 |
 | 源码自己跑 | 见下面 |
 

@@ -73,7 +73,8 @@
 | 用法 | 怎么来 |
 |---|---|
 | 安卓 APK | 到 [Releases](https://github.com/wotorrrrr/FlowCheck/releases) 下载最新的 `.apk`，装的时候允许「未知来源」 |
-| iPhone / 电脑 | 打开网页版 → 分享 → 添加到主屏幕 |
+| iPhone / 电脑 | 打开网页版[https://wotorrrrr.github.io/FlowCheck/)|网页版（iPhone / 电脑）
+
 | 源码自己跑 | 见下面 |
 
 ## 本地跑起来

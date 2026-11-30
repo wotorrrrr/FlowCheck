@@ -1,7 +1,7 @@
 {
   "name": "flowcheck",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "description": "选一张图，读它自带的配方",
   "author": "wotor",

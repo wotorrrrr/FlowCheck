@@ -3,7 +3,7 @@
 
     <!-- 唯一的权限，唯一一个用途：点「关于」里的版本行时查一次最新版本号
          （读仓库根的 build-version.json，比对里面的 code）。见 DECISIONS D-41。
-         不加 REQUEST_INSTALL_PACKAGES —— 不做应用内下载安装，下载和安装都在系统浏览器里。 -->
+         不加「安装未知来源应用」那条权限 —— 不做应用内下载安装，下载和安装都在系统浏览器里。 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

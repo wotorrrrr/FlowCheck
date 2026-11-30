@@ -310,17 +310,23 @@ async function assignBoard(b) {
   setTimeout(() => { S.view = 'boards'; S.stack = []; render(); }, 700);
 }
 
-/* ---------------- 参数卡 ---------------- */
+/* ---------------- 卡片（参数卡 + 提示词卡，一个入口出齐，D-42） ---------------- */
 
-async function buildCard() {
+async function buildCards() {
   const c = S.current;
-  if (!c) return null;
+  if (!c) return [];
   let img = null;
   if (c.file) {
     try { img = await loadBitmap(c.file); } catch (e) { img = null; }
   }
   if (!img && c.shot.thumb) { try { img = await loadBitmap(c.shot.thumb); } catch (e) { img = null; } }
   return renderCard({ shot: c.shot, recipe: c.recipe, image: img });
+}
+
+// 文件名跟页码走：单张沿用旧名字，多张才带序号（-1、-2…），发过去顺序不会乱
+function cardNames(base, n) {
+  if (n <= 1) return [base + '-card.png'];
+  return Array.from({ length: n }, (_, i) => `${base}-card-${i + 1}.png`);
 }
 
 function saveBlob(blob, name) {
@@ -347,33 +353,68 @@ function blobToBase64(blob) {
   });
 }
 
-async function deliverNative(blob, name) {
+async function deliverNative(blobs, names) {
   const { Filesystem, Directory } = await import('@capacitor/filesystem');
   const { Share } = await import('@capacitor/share');
-  const data = await blobToBase64(blob);
-  const out = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache, recursive: true });
-  await Share.share({ title: 'FlowCheck', url: out.uri });
+  const uris = [];
+  for (let i = 0; i < blobs.length; i++) {
+    const data = await blobToBase64(blobs[i]);
+    const out = await Filesystem.writeFile({ path: names[i], data, directory: Directory.Cache, recursive: true });
+    uris.push(out.uri);
+  }
+  // 一次把整套发出去；系统分享面板里多选文件是它能做的事
+  await Share.share({ title: 'FlowCheck', files: uris });
   return 'share';
 }
 
-async function deliver(blob, name) {
+/* 一次交付整套卡（可能是 1 张，也可能是 2~3 张）。
+   能一次发多张就一次发；不能就逐张发，并说清「一起发出去才完整」。
+   返回 { how, sent, total }：how = share / download / cancel。 */
+async function deliver(blobs, names) {
+  const all = blobs.filter(Boolean);
+  if (!all.length) return { how: 'cancel', sent: 0, total: 0 };
+
   if (S.native) {
-    try { return await deliverNative(blob, name); } catch (e) {
-      if (e && e.name === 'AbortError') return 'cancel';
+    try {
+      await deliverNative(all, names);
+      return { how: 'share', sent: all.length, total: all.length };
+    } catch (e) {
+      if (e && e.name === 'AbortError') return { how: 'cancel', sent: 0, total: all.length };
       // 插件没装上或系统拒了，退回下载，别让人以为点了没反应
       console.warn('原生分享失败，退回下载', e);
     }
   }
+
   if (mobileish() && navigator.canShare) {
-    const file = new File([blob], name, { type: 'image/png' });
-    if (navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); return 'share'; } catch (e) {
-        if (e && e.name === 'AbortError') return 'cancel';
+    const files = all.map((b, i) => new File([b], names[i], { type: 'image/png' }));
+    if (navigator.canShare({ files })) {
+      try {
+        await navigator.share({ files });
+        return { how: 'share', sent: files.length, total: files.length };
+      } catch (e) {
+        if (e && e.name === 'AbortError') return { how: 'cancel', sent: 0, total: files.length };
       }
     }
+    // 不支持多文件：逐张发，先说明一声「一起发才完整」
+    if (files.length > 1) toast(L('sheet.cardNeedAll', { n: files.length }));
+    let sent = 0;
+    for (let i = 0; i < files.length; i++) {
+      try {
+        await navigator.share({ files: [files[i]] });
+        sent++;
+      } catch (e) {
+        if (e && e.name === 'AbortError') break;
+        break;
+      }
+    }
+    if (sent === files.length) return { how: 'share', sent, total: files.length };
+    // 有没发出去的就落到下载，至少别丢东西
+    for (let i = sent; i < all.length; i++) saveBlob(all[i], names[i]);
+    return { how: sent > 0 ? 'share' : 'download', sent, total: files.length };
   }
-  saveBlob(blob, name);
-  return 'download';
+
+  all.forEach((b, i) => saveBlob(b, names[i]));
+  return { how: 'download', sent: all.length, total: all.length };
 }
 
 /* ---------------- 事件 ---------------- */
@@ -598,12 +639,17 @@ async function runSheet(id) {
 
   if (id === 'card' || id === 'share') {
     toast(L('sheet.cardGen'));
-    const blob = await buildCard();
-    if (!blob) { toast(L('sheet.cardFail')); return; }
-    const name = (c && c.shot.name ? c.shot.name.replace(/\.[^.]+$/, '') : 'flowcheck') + '-card.png';
-    const how = await deliver(blob, name);
-    if (how === 'download') toast(L('sheet.cardSaved'));
-    else if (how === 'share') toast(L('sheet.cardShared'));
+    const blobs = await buildCards();
+    if (!blobs || !blobs.length) { toast(L('sheet.cardFail')); return; }
+    const base = (c && c.shot.name ? c.shot.name.replace(/\.[^.]+$/, '') : 'flowcheck');
+    const names = cardNames(base, blobs.length);
+    const res = await deliver(blobs, names);
+    const n = blobs.length;
+    if (res.how === 'download') toast(n > 1 ? L('sheet.cardSavedN', { n }) : L('sheet.cardSaved'));
+    else if (res.how === 'share') {
+      if (res.sent < res.total) toast(L('sheet.cardPartial', { n: res.total - res.sent }));
+      else toast(n > 1 ? L('sheet.cardSharedN', { n }) : L('sheet.cardShared'));
+    }
     return;
   }
 

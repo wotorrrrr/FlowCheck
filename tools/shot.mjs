@@ -133,6 +133,21 @@ try {
     return f.size;
   })()`);
 
+  // 弹窗两颗数：危险按钮不该看得见描边（透明 = 视觉 0），弹窗底要比卡片提一档并带投影（P-04 判据）
+  const dlgGeo = () => cdp.eval(`(() => {
+    const ok = document.querySelector('#dlg .ok');
+    const dlg = document.getElementById('dlg');
+    if (!ok || !dlg) return { missing: true };
+    const a = getComputedStyle(ok), b = getComputedStyle(dlg);
+    const hidden = /rgba\\(0, 0, 0, 0\\)|transparent/.test(a.borderTopColor);
+    return {
+      dangerBtnBorder: hidden ? '0（1px 透明）' : a.borderTopWidth + ' ' + a.borderTopColor,
+      dangerBtnBg: a.backgroundColor,
+      dialogBg: b.backgroundColor,
+      dialogShadow: /none/.test(b.boxShadow) ? 'none' : 'has',
+    };
+  })()`);
+
   // 先切深色：这是产品的主视觉
   await click('[data-act="tab-set"]');
   await sleep(300);
@@ -162,6 +177,15 @@ try {
   await click('[data-act="sheet-result"]');
   await sleep(400);
   await cdp.shot('04b-更多弹层');
+  // 深色下的删除框（P-04：按钮边框 0、弹窗浮起来）
+  await cdp.eval(`document.querySelector('[data-sheet="del"]').click()`);
+  await sleep(350);
+  console.log('  删除框（深色）：', JSON.stringify(await dlgGeo()));
+  await cdp.shot('04c-删除弹窗-深色');
+  await cdp.eval(`document.querySelector('[data-dlg="no"]').click()`);
+  await sleep(300);
+  await click('[data-act="sheet-result"]');
+  await sleep(400);
   await cdp.eval(`document.querySelector('[data-sheet="card"]').click()`);
   await sleep(2000);
   const files = fs.readdirSync(DL);
@@ -193,6 +217,38 @@ try {
   await sleep(250);
   await click('[data-act="back"]');
   await sleep(300);
+
+  // 两档屏高的首屏（P-02 验收）：375×667 = 小屏 SE，430×932 = 大屏 Pro Max。
+  // 量的是「缩略图整排可见、与导航的间距、每格是不是正方形」—— 被压扁或贴脸就是骨架没落对。
+  const view = [[375, 667, '20-首页-375x667'], [430, 932, '21-首页-430x932']];
+  for (const [w, h, tag] of view) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await cdp.send('Page.reload', { ignoreCache: false });
+    await sleep(1500);
+    const g = await cdp.eval(`(() => {
+      const strip = document.querySelector('.recstrip');
+      const dock = document.querySelector('.dockwrap');
+      const pick = document.querySelector('.picker');
+      const body = document.querySelector('.homebody');
+      if (!strip || !dock || !pick) return { missing: true };
+      const cells = [...strip.children].map((e) => {
+        const r = e.getBoundingClientRect();
+        return Math.round(r.width) + '×' + Math.round(r.height);
+      });
+      const s = strip.getBoundingClientRect(), d = dock.getBoundingClientRect(), p = pick.getBoundingClientRect();
+      return {
+        cells, gapToDock: Math.round(d.top - s.bottom),
+        picker: Math.round(p.width) + '×' + Math.round(p.height),
+        firstScreenOverflow: body.scrollHeight - body.clientHeight,
+        vh: innerHeight,
+      };
+    })()`);
+    console.log('  ' + tag + ' 首屏：', JSON.stringify(g));
+    await cdp.shot(tag);
+  }
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 430, height: 932, deviceScaleFactor: 2, mobile: true });
+  await cdp.send('Page.reload', { ignoreCache: false });
+  await sleep(1500);
 
   // 无配方
   await sleep(300);
@@ -264,6 +320,27 @@ try {
   await click('[data-act="tab-home"]');
   await sleep(400);
   await cdp.shot('13-首页-浅色');
+
+  // 浅色下的删除框：和深色同一套量法，深浅各弹一次才算验完（P-04）。
+  // 挑一张「有配方」的（带圆点那格），否则会进无配方页，那儿没有删除弹层。
+  await cdp.eval(`(() => {
+    const list = [...document.querySelectorAll('.recstrip [data-act="open-shot"]')];
+    const el = list.find((e) => e.querySelector('.dot:not(.off)')) || list[0];
+    el.click();
+  })()`);
+  await sleep(800);
+  await click('[data-act="sheet-result"]');
+  await sleep(400);
+  await cdp.eval(`document.querySelector('[data-sheet="del"]').click()`);
+  await sleep(350);
+  console.log('  删除框（浅色）：', JSON.stringify(await dlgGeo()));
+  await cdp.shot('13b-删除弹窗-浅色');
+  await cdp.eval(`document.querySelector('[data-dlg="no"]').click()`);
+  await sleep(250);
+  await cdp.eval(`document.getElementById('ovl').click()`);
+  await sleep(300);
+  await click('[data-act="back"]');
+  await sleep(350);
 
   await click('[data-act="tab-set"]');
   await sleep(300);

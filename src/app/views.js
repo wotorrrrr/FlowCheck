@@ -44,24 +44,29 @@ function thumbBox(shot, cls = '', style = '', act = '', dot = true) {
 export const V = {};
 
 /* ============ 首页 ============ */
+/* P-02（落 P-01）：整块不再滚动，改成三段 —— 标语 / 弹性选图区 / 缩略图行。
+   缩略图行搬出滚动区、钉在导航上方（padding-bottom 走 --dock-space）。
+   格数 = 图数 + 1（那个「更多」格），上限 4 张图 + 1 格 = 5 格，
+   正好卡在 recent.slice(0,4) 上；0 张时整块不渲染，选图区自然变高。 */
 V.home = () => {
   const recent = S.shots.slice(0, 4);
   return `
 ${topBrand('FlowCheck', [{ act: 'open-history', icon: 'history', label: L('aria.history') }])}
-<div class="scroll home" style="padding-bottom:96px">
+<div class="homebody ${recent.length ? '' : 'nostrip'}">
   <div class="greet">
     <p class="greet-a">${L('home.hi')}</p>
     <p class="greet-b">${L('home.line')}</p>
   </div>
   <div class="picker" id="picker" role="button" data-act="pick" aria-label="${L('aria.pick')}">${M('add', 'plus')}</div>
-  ${recent.length ? `<div class="rec-label"><span class="l">${L('home.recent')}</span></div>
-  <div class="recstrip">
-    ${recent.map((h) => thumbBox(h, '', '', 'open-shot')).join('')}
-    <div class="thumb morecell" data-act="open-history" aria-label="${L('aria.history')}">
-      <div class="imgstack"><i></i><i></i><i></i></div>
+  ${recent.length ? `<div class="recblock">
+    <div class="rec-label"><span class="l">${L('home.recent')}</span></div>
+    <div class="recstrip">
+      ${recent.map((h) => thumbBox(h, '', '', 'open-shot')).join('')}
+      <div class="thumb morecell" data-act="open-history" aria-label="${L('aria.history')}">
+        <div class="imgstack"><i></i><i></i><i></i></div>
+      </div>
     </div>
   </div>` : ''}
-
 </div>
 ${dock(0, false)}`;
 };
@@ -517,7 +522,7 @@ function repoRow() {
 /* ============ 设置 ============ */
 V.settings = () => `
 ${topBrand(L('set.title'), [])}
-<div class="scroll" style="padding-bottom:96px">
+<div class="scroll" style="padding-bottom:var(--dock-space)">
 
   <div style="margin:4px 0 8px"><span class="l">${L('set.look')}</span></div>
   <div class="card">

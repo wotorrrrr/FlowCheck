@@ -35,6 +35,7 @@ body[data-skin="dark"]{
   --glass2:rgba(255,255,255,.07);
   --glassline:rgba(255,255,255,.10);
   --shadow:0 8px 32px rgba(0,0,0,.5);
+  --lift:0 18px 48px rgba(0,0,0,.66);
 }
 body[data-skin="light"]{
   --out:#E8E8E6;
@@ -62,6 +63,7 @@ body[data-skin="light"]{
   --glass2:rgba(10,10,10,.055);
   --glassline:rgba(0,0,0,.08);
   --shadow:0 8px 32px rgba(0,0,0,.16);
+  --lift:0 18px 48px rgba(0,0,0,.16);
 }
 
 html,body{height:100%}
@@ -72,6 +74,14 @@ body{
   --fs-d:19px; --fs-h:16px; --fs-t:14px; --fs-b:13px; --fs-m:11px; --fs-l:10px;
   --r-xs:4px; --r-s:8px; --r:12px; --r-l:16px; --r-xl:24px;
   --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px; --sp-8:32px;
+
+  /* 浮起导航占位：只在这里定义一次（P-01 的根因之一就是这套数散在三处：
+     .dockwrap 的 13 / 56，和几个页面各自写死的 padding-bottom）。
+     要给导航让位的页面一律写 var(--dock-space)，别再各算一个数。 */
+  --dock-bottom:13px;
+  --dock-h:56px;
+  --dock-gap:12px;
+  --dock-space:calc(var(--dock-bottom) + var(--dock-h) + var(--dock-gap)); /* = 81 */
 
   background:var(--out);color:var(--ink);
   font-family:system-ui,-apple-system,"Noto Sans CJK SC","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
@@ -146,11 +156,21 @@ svg.plus{width:64px;height:64px;color:var(--acc)}
 .flat{background:var(--s1);border-radius:var(--r);overflow:hidden}
 
 /* ---------- 首页 ---------- */
-.home{display:flex;flex-direction:column;justify-content:flex-start;padding-top:16px}
-.picker{margin:0 0 auto;width:100%;aspect-ratio:1/1;flex:0 0 auto;
+/* P-02（落 P-01）。原来两个毛病是同一个根因：.picker 是死 1:1 正方形 + margin-bottom:auto，
+   于是剩余高度全堆在它下方 —— 缩略图被顶到浮起导航底下（只看到半截图），
+   而首屏上半截又空一片。现在定死三件事：
+     ① 首页整块不滚动，首屏看到的就是完整的一屏；
+     ② 选图区是弹性块（flex:1 + min-height + max-height），不再是死 1:1；
+     ③ 缩略图行搬出滚动区，钉在导航上方，间距由 --dock-gap 给。 */
+.homebody{flex:1;min-height:0;display:flex;flex-direction:column;
+  padding:16px 16px 0;overflow:hidden}
+.picker{flex:1 1 auto;min-height:168px;max-height:336px;margin:auto 0;width:100%;
   background:var(--s2);border:1px solid var(--line2);border-radius:var(--r-xl);
   display:grid;place-items:center;position:relative;cursor:pointer;border-style:solid;
   transition:border-color .16s,background .16s,transform .12s}
+/* 封顶 336 之后剩下的余量由 margin:auto 上下对半分。全堆到下方的话，
+   830 高的屏上会在选图区和缩略图之间留一条 140px 的洞。 */
+.homebody.nostrip .picker{max-height:420px}
 .picker:hover{border-color:var(--line2);background:var(--s2)}
 .picker:active{transform:scale(.985);border-color:var(--acc)}
 .picker.drag{border-color:var(--acc);background:var(--acc-soft)}
@@ -162,10 +182,15 @@ svg.plus{width:64px;height:64px;color:var(--acc)}
   font-family:'FC Pixel',system-ui,-apple-system,"Noto Sans CJK SC","PingFang SC",sans-serif}
 .greet-a{font-size:var(--fs-hero);line-height:1.1}
 .greet-b{font-size:var(--fs-hero-sub);line-height:1.24;margin-top:12px}
-/* 最近看过：离选图区远、离缩略图近，眼睛一看就知道这行字属于下面那一排 */
-.rec-label{margin-top:0;margin-bottom:8px}
-.recstrip{display:flex;gap:8px;margin-top:0}
-.recstrip .thumb{flex:1 1 0;width:auto;aspect-ratio:1/1}
+/* 最近看过：这一排不在滚动区里，永远贴在导航上方。
+   padding-bottom = 导航底距 + 导航高 + 间距，一个变量算出来（--dock-space）。 */
+.recblock{flex:0 0 auto;padding-bottom:var(--dock-space)}
+.rec-label{margin:0 0 8px}
+.recstrip{display:flex;align-items:flex-start;gap:8px}
+/* 格宽均分、比例锁 1:1 —— 塞 5 格时是「一起变窄」，不是「把图压扁」。
+   361 宽下 5 格 ≈ 59，仍在 56 这条触控底线之上；屏宽小于 344 时 5 格会掉到 56 以下，
+   那种宽度只放 4 格。align-items:flex-start 不加会被拉伸，量出来就不是正方形。 */
+.recstrip .thumb{flex:1 1 0;min-width:0;width:auto;aspect-ratio:1/1}
 
 .thumb{position:relative;width:100%;border-radius:var(--r-s);overflow:hidden;
   cursor:pointer;background:var(--s2);transition:opacity .12s}
@@ -252,8 +277,8 @@ html[lang="en"] .dk{--dk-w:66px;white-space:nowrap}
 .btn:disabled{opacity:.4;cursor:default}
 
 /* ---------- 浮起导航 ---------- */
-.dockwrap{position:absolute;left:0;right:0;bottom:calc(13px + env(safe-area-inset-bottom));
-  height:56px;z-index:30;pointer-events:none}
+.dockwrap{position:absolute;left:0;right:0;bottom:calc(var(--dock-bottom) + env(safe-area-inset-bottom));
+  height:var(--dock-h);z-index:30;pointer-events:none}
 .dock{position:absolute;left:50%;bottom:0;transform:translateX(-50%);display:flex;gap:4px;padding:4px;
   border-radius:var(--r-l);pointer-events:auto;
   background:var(--glass);border:1px solid var(--glassline);
@@ -303,9 +328,11 @@ html[lang="en"] .dk{--dk-w:66px;white-space:nowrap}
 .covers i{display:block;background:var(--s2);overflow:hidden}
 .covers img{width:100%;height:100%;object-fit:cover;display:block}
 
+/* 弹窗：底色比卡片再提一档（--s2），并给投影 —— 浮层要「浮起来」，靠层次不靠刷白。
+   见 P-03 / DECISIONS D-31。 */
 .dialog{position:absolute;left:24px;right:24px;top:50%;transform:translateY(-50%) scale(.94);
-  background:var(--s1);border-radius:var(--r-l);padding:20px;z-index:52;opacity:0;pointer-events:none;
-  transition:.2s cubic-bezier(.2,0,0,1);border:1px solid var(--line2)}
+  background:var(--s2);border-radius:var(--r-l);padding:20px;z-index:52;opacity:0;pointer-events:none;
+  transition:.2s cubic-bezier(.2,0,0,1);border:1px solid var(--line2);box-shadow:var(--lift)}
 .dialog.on{opacity:1;pointer-events:auto;transform:translateY(-50%) scale(1)}
 .dialog h3{font-size:var(--fs-h);font-weight:600;color:var(--ink)}
 .dialog p{font-size:var(--fs-b);color:var(--ink2);line-height:1.65;margin-top:8px}
@@ -395,3 +422,6 @@ html[lang="en"] .dk{--dk-w:66px;white-space:nowrap}
 
 /* 反色块的描边（深色下是青柠细线，浅色下与底同色看不出）。见 DECISIONS D-31 */
 .btn,.fab,.dialog .acts div.ok{border:1px solid var(--solid-line)}
+/* 例外：危险按钮是实底 --danger，不要描边。上面那条共用的描边留着 —— .btn / .fab 还要靠它。
+   不补这一条，深色下删除按钮就是红底青柠边（P-03 的根因）。 */
+.dialog .acts div.ok.dg{border-color:transparent}

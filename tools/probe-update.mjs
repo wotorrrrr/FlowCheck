@@ -17,6 +17,13 @@ const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PORT = 9345;
 const URL_BASE = 'http://127.0.0.1:8793/';
 const OUT = path.resolve(import.meta.dirname, '../shots');
+// 当前版本从构建产物里读，不写死 —— 版本一涨这里不用跟着改
+const CUR = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../build-version.json'), 'utf8'));
+const NEW_VER = (() => {
+  const [a, b] = String(CUR.version).split('.').map((n) => parseInt(n, 10) || 0);
+  return `${a}.${b + 1}.0`;
+})();
+const NEW_CODE = CUR.code + 1;
 const DIST = path.resolve(import.meta.dirname, '../dist');
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -104,7 +111,7 @@ try {
   await sleep(1200);
 
   // 拦截 build-version.json：mode 决定这次怎么回
-  let mode = { kind: 'ok', body: { version: '1.0.2', code: 10002 } };
+  let mode = { kind: 'ok', body: { version: CUR.version, code: CUR.code } };
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*build-version.json*' }] });
   cdp.onPaused = async (p) => {
     const m = mode;
@@ -148,7 +155,7 @@ try {
     return 'none';
   })()`);
 
-  console.log('\n壳：网页（真浏览器，S.native = false）');
+  console.log(`\n壳：网页（真浏览器，S.native = false）· 当前版本 ${CUR.version}（code ${CUR.code}）· 假造的更高版本 ${NEW_VER}（code ${NEW_CODE}）`);
 
   // ① 没查过
   const idle = await rightText();
@@ -156,7 +163,7 @@ try {
   await cdp.shot('22-检查更新-未查');
 
   // ② 检查中：慢 1.5 秒回，先看到「正在查…」
-  mode = { kind: 'slow', body: { version: '1.0.2', code: 10002 } };
+  mode = { kind: 'slow', body: { version: CUR.version, code: CUR.code } };
   await cdp.eval(`document.querySelector('[data-act="check-upd"]').click()`);
   await sleep(400);
   const checking = await rightText();
@@ -167,7 +174,7 @@ try {
   await sleep(1800);
 
   // ③ 已是最新：远端 code 与当前一致
-  mode = { kind: 'ok', body: { version: '1.0.2', code: 10002 } };
+  mode = { kind: 'ok', body: { version: CUR.version, code: CUR.code } };
   await cdp.eval(`document.querySelector('[data-act="check-upd"]').click()`);
   await sleep(600);
   const latest = await rightText();
@@ -176,13 +183,13 @@ try {
   await cdp.shot('22c-检查更新-已是最新');
 
   // ④ 有新版本：远端 code 比当前大（不动线上文件，也不动代码里的判断）
-  mode = { kind: 'ok', body: { version: '9.9.9', code: 99999 } };
+  mode = { kind: 'ok', body: { version: NEW_VER, code: NEW_CODE } };
   await cdp.eval(`document.querySelector('[data-act="check-upd"]').click()`);
   await sleep(600);
   const hasNew = await rightText();
   const blk = await blockText();
   ok(/有新版本|Update available/.test(hasNew || ''), `高号时右侧换「有新版本」（实测：${hasNew}）`);
-  ok(/9\.9\.9/.test(blk), `展开块里带新版本号（实测：${blk.slice(0, 40)}…）`);
+  ok(blk.includes(NEW_VER), `展开块里带新版本号 ${NEW_VER}（实测：${blk.slice(0, 40)}…）`);
   ok(/浏览器|browser/.test(blk), '展开块里有一行「下载和安装都在浏览器里完成」');
   const kind = await shellKind();
   ok(kind === 'link', `网页壳出的是链接不是按钮（实测：${kind}）`);
@@ -210,7 +217,7 @@ try {
   const { S } = await import(pathToFileURL(path.resolve(import.meta.dirname, '../src/app/state.js')).href);
   const page = (native) => {
     S.native = native;
-    S.upd = { state: 'new', version: '9.9.9' };
+    S.upd = { state: 'new', version: NEW_VER };
     return views.V.settings();
   };
   const webHtml = page(false);

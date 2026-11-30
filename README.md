@@ -71,6 +71,8 @@ node tools/check.mjs   # 静态自检：图标名、按钮动作有没有对应�
 node tools/audit-acts.mjs  # 按钮对账：模板里挂的动作 vs main.js 里的分支，死按钮退出码 1
 node tools/probe-note.mjs  # 备注能不能编辑：真点、真打字、真保存，顺便出 shots/20-备注-弹窗.png
 node tools/probe-update.mjs  # 检查更新四态：拦截请求，同号/高号/连不上/慢 1.5 秒各走一遍，不靠真网络
+node tools/probe-inset.mjs   # 安全区：塞 42/41 的 env(safe-area-inset-*)，量「缩略图底 → 导航顶」是不是 12
+                             # （网页里 env 恒为 0，不加这一道，真机压导航这类错永远测不出来）
 ```
 
 ## 打包 APK

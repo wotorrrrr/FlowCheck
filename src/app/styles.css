@@ -77,11 +77,17 @@ body{
 
   /* 浮起导航占位：只在这里定义一次（P-01 的根因之一就是这套数散在三处：
      .dockwrap 的 13 / 56，和几个页面各自写死的 padding-bottom）。
-     要给导航让位的页面一律写 var(--dock-space)，别再各算一个数。 */
+     要给导航让位的页面一律写 var(--dock-space)，别再各算一个数。
+
+     --dock-lift 是「系统条把导航顶起来多少」（三键导航 / 手势条）。必须单列一个变量：
+     dock 的定位和页面的让位都得乘它。2026-11-30 真机踩过 —— dock 写了
+     calc(13px + env(safe-area-inset-bottom))，占位只写了 81，于是导航被抬高 42、
+     缩略图没抬，压了 30px。网页里 env() 恒为 0，所以四档屏高全部量不出这个错。 */
   --dock-bottom:13px;
   --dock-h:56px;
   --dock-gap:12px;
-  --dock-space:calc(var(--dock-bottom) + var(--dock-h) + var(--dock-gap)); /* = 81 */
+  --dock-lift:env(safe-area-inset-bottom, 0px);
+  --dock-space:calc(var(--dock-bottom) + var(--dock-h) + var(--dock-gap) + var(--dock-lift)); /* 网页 81，真机 123 */
 
   background:var(--out);color:var(--ink);
   font-family:system-ui,-apple-system,"Noto Sans CJK SC","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
@@ -277,7 +283,7 @@ html[lang="en"] .dk{--dk-w:66px;white-space:nowrap}
 .btn:disabled{opacity:.4;cursor:default}
 
 /* ---------- 浮起导航 ---------- */
-.dockwrap{position:absolute;left:0;right:0;bottom:calc(var(--dock-bottom) + env(safe-area-inset-bottom));
+.dockwrap{position:absolute;left:0;right:0;bottom:calc(var(--dock-bottom) + var(--dock-lift));
   height:var(--dock-h);z-index:30;pointer-events:none}
 .dock{position:absolute;left:50%;bottom:0;transform:translateX(-50%);display:flex;gap:4px;padding:4px;
   border-radius:var(--r-l);pointer-events:auto;

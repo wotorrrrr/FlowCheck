@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 唯一的权限，唯一一个用途：点「关于」里的版本行时查一次最新版本号
+         （读仓库根的 build-version.json，比对里面的 code）。见 DECISIONS D-41。
+         不加 REQUEST_INSTALL_PACKAGES —— 不做应用内下载安装，下载和安装都在系统浏览器里。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -35,8 +40,6 @@
         </provider>
     </application>
 
-    <!-- 不需要任何权限：
-         界面和脚本全在这一个 APK 里（dist/index.html 内联），读图也在本地完成，
-         不发请求、不联网也能用。要联网权限的唯一理由是让系统弹权限框，
-         这个程序没有那种需求。 -->
+    <!-- 权限只有上面那一条 INTERNET：只用来查版本号，运行期不产生别的外连。
+         读图、出卡片、存历史全在本机（dist/index.html 内联，不引远程字体/CDN/埋点）。 -->
 </manifest>

@@ -18,6 +18,8 @@ export const S = {
   cache: { count: 0, bytes: 0 },
   pending: null,
   parseStep: 0,
+  // 检查更新：idle 没查过 / checking 正在查 / latest 已是最新 / new 有新版本 / fail 连不上
+  upd: { state: 'idle' },
   standalone: false,
   native: false,
 };
@@ -36,3 +38,11 @@ export const GH_USER = 'wotorrrrr';
 
 // 仓库地址。用用户实际建的仓库名 FlowCheck（大小写照抄，别改成小写）。
 export const REPO = `https://github.com/${GH_USER}/FlowCheck`;
+
+// 检查更新读的那一份：仓库根的 build-version.json（npm run build 自动写，push 即更新）。
+// 为什么不用 Release 附件：要人工上传，会漏；Pages 不伺服仓库根的 json（实测返回 404 HTML）。
+// 见 DECISIONS D-41 第 6 条。比对里面的 code（整数），不比字符串版本号。
+export const UPD_URL = `https://raw.githubusercontent.com/${GH_USER}/FlowCheck/main/build-version.json`;
+
+// 有新版本时去这儿下载。下载和安装都在系统浏览器 / 系统安装器里完成（D-41 第 2 条）。
+export const RELEASE_URL = `https://github.com/${GH_USER}/FlowCheck/releases/latest`;

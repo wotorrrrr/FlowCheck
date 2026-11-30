@@ -1,5 +1,5 @@
 import './styles.css';
-import { S, VERSION } from './state.js';
+import { S, VERSION, UPD_URL, RELEASE_URL } from './state.js';
 import { V, searchBody } from './views.js';
 import { M } from './icons.js';
 import { db, uid } from './db.js';
@@ -417,6 +417,55 @@ async function deliver(blobs, names) {
   return { how: 'download', sent: all.length, total: all.length };
 }
 
+/* ---------------- 检查更新（D-41 / P-10） ---------------- */
+// 只查不装：读仓库根的 build-version.json，比对里面的 code（整数，不是版本号字符串）。
+// 8 秒超时；失败只影响关于页这一块，不拖累别的功能。冷启动不查、后台不查。
+const codeOf = (v) => {
+  const [a = 0, b = 0, c = 0] = String(v).split('.').map((n) => parseInt(n, 10) || 0);
+  return a * 10000 + b * 100 + c;   // 1.0.2 → 10002，和 tools/version.mjs 同一套规则
+};
+
+let updBusy = false;
+
+async function checkUpdate() {
+  if (updBusy) return;
+  updBusy = true;
+  S.upd = { state: 'checking' };
+  if (S.view === 'settings') render();
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(UPD_URL, { signal: ctrl.signal, cache: 'no-store' });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const j = await res.json();
+    const code = Number(j && j.code);
+    if (!Number.isFinite(code)) throw new Error('bad body');
+    const ver = String((j && j.version) || '');
+    S.upd = code > codeOf(VERSION)
+      ? { state: 'new', version: ver, code }
+      : { state: 'latest', version: ver };
+  } catch (e) {
+    // 超时 / 断网 / GitHub 连不上都落这一句。不写「网络错误」「请求失败」——它不是用户做错了什么
+    S.upd = { state: 'fail' };
+  } finally {
+    clearTimeout(timer);
+    updBusy = false;
+  }
+  if (S.view === 'settings') render();
+}
+
+// 「用浏览器打开」只在 APK 出现：Browser.open 调的是系统 Custom Tab，
+// <a target=_blank> 在 WebView 里只会把应用自己套进一个网页（这就是旧注释说的那件事）。
+async function openRelease() {
+  try {
+    const { Browser } = await import('@capacitor/browser');
+    await Browser.open({ url: RELEASE_URL });
+  } catch (e) {
+    window.open(RELEASE_URL, '_blank', 'noopener');
+  }
+}
+
 /* ---------------- 事件 ---------------- */
 
 document.addEventListener('click', async (e) => {
@@ -534,6 +583,14 @@ document.addEventListener('click', async (e) => {
       const t = recipeText(S.current && S.current.recipe, { name: S.current && S.current.shot.name });
       const ok = await copyText(t);
       toast(ok ? L('sheet.copiedShort') : L('common.copyFail'));
+      break;
+    }
+
+    case 'check-upd': checkUpdate(); break;
+    case 'open-release': openRelease(); break;
+    case 'copy-url': {
+      const ok = await copyText(UPD_URL);
+      toast(ok ? L('common.copied') : L('common.copyFail'));
       break;
     }
 

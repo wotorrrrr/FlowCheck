@@ -1,4 +1,4 @@
-import { S, VERSION, AUTHOR, GH_USER, REPO } from './state.js';
+import { S, VERSION, AUTHOR, GH_USER, REPO, UPD_URL, RELEASE_URL } from './state.js';
 import { M } from './icons.js';
 import { L, Lw } from './i18n.js';
 import {
@@ -502,7 +502,10 @@ V.search = () => `
 <div class="scroll" style="padding-bottom:32px"><div id="sres">${searchBody()}</div></div>`;
 
 // 关于页那行 GitHub。
-// 网页里正常可点；APK 没有联网权限，点了只会在 WebView 里白屏，所以做成灰字不可点 —— 地址看得见，别让人点。
+// 网页里正常可点（就是个普通链接）；APK 里做成灰字不可点 —— 不是因为没有联网权限了
+// （D-41 已经给了 INTERNET，只用于查版本号），而是 Capacitor 的 WebView 里
+// <a target=_blank> 不会交给系统浏览器，只会在 WebView 内部把应用自己套进一个网页。
+// 真要外开得走 @capacitor/browser 的 Browser.open（版本行那个「用浏览器打开」就是那么做的）。
 function repoRow() {
   const label = L('set.repo');
   const name = esc(REPO.replace(/^https:\/\/github\.com\//, ''));
@@ -520,6 +523,43 @@ function repoRow() {
 }
 
 /* ============ 设置 ============ */
+/* 关于页的「检查更新」：四个状态就地展开，不弹窗、不转圈、不蒙层（UI 的 P-09 回单）。
+   版本行右边那串字就是状态，点一下 = 查一次；整页照常能点。 */
+function updBlock() {
+  const u = S.upd || { state: 'idle' };
+  if (u.state !== 'new' && u.state !== 'fail') return '';
+  if (u.state === 'fail') {
+    return `<div class="row updblock" style="display:block;cursor:default">
+      <div class="b" style="color:var(--ink)">${L('set.updFail')}</div>
+      <div class="mono" data-act="copy-url" style="margin-top:8px;font-size:var(--fs-l);
+        color:var(--ink2);word-break:break-all">${esc(UPD_URL)}</div>
+    </div>`;
+  }
+  // 有新版本：APK 给按钮（Browser.open 交给系统浏览器），网页给链接（它本身就是浏览器）
+  return `<div class="row updblock" style="display:block;cursor:default">
+    <div class="b" style="color:var(--ink)">${L('set.updNewTitle', { v: esc(u.version || '') })}</div>
+    ${S.native
+    ? `<button class="btn" style="height:44px;margin-top:12px" data-act="open-release">${L('set.updOpen')}</button>`
+    : `<a class="btn" href="${esc(RELEASE_URL)}" target="_blank" rel="noopener"
+         style="height:44px;margin-top:12px;text-decoration:none">${L('set.updDownload')}</a>`}
+    <div class="m" style="margin-top:8px;color:var(--ink3)">${L('set.updHint')}</div>
+  </div>`;
+}
+
+const updRight = () => {
+  const u = S.upd || { state: 'idle' };
+  const map = {
+    idle: [L('set.checkUpd'), 'var(--ink3)', true],
+    checking: [L('set.updChecking'), 'var(--ink3)', false],
+    latest: [L('set.updLatest'), 'var(--ink3)', false],
+    new: [L('set.updNew'), 'var(--acc)', false],
+    fail: [L('set.checkUpd'), 'var(--ink3)', true],
+  };
+  const [text, color, arrow] = map[u.state] || map.idle;
+  return `<span class="mono" style="font-size:var(--fs-m);color:${color};white-space:nowrap">${text}</span>
+    ${arrow ? M('chevron_right', 's18') : ''}`;
+};
+
 V.settings = () => `
 ${topBrand(L('set.title'), [])}
 <div class="scroll" style="padding-bottom:var(--dock-space)">
@@ -582,12 +622,14 @@ ${topBrand(L('set.title'), [])}
 
   <div style="margin:24px 0 8px"><span class="l">${L('set.about')}</span></div>
   <div class="card">
-    <div class="row" style="cursor:default">
+    <div class="row" data-act="check-upd">
       <div class="row-main">
         <div class="b" style="color:var(--ink)">FlowCheck</div>
         <div class="m" style="margin-top:4px">${L('set.version', { v: VERSION })}</div>
       </div>
+      ${updRight()}
     </div>
+    ${updBlock()}
     <div class="row" style="cursor:default">
       <div class="row-main">
         <div class="b" style="color:var(--ink)">${L('set.author')}</div>

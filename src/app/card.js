@@ -1,6 +1,8 @@
-// 卡片：把一张图的配方画成可以发出去的图（D-42 / P-07）。
+// 卡片：把一张图的配方画成可以发出去的图（D-42 / P-07，版式按 D-47 / P-13）。
 //   ① 参数卡（永远第 1 张）：图 + 底模 + 加料 + 提示词 3 行摘要 + 参数行 + 种子 +「全文见第 2 张」
-//   ② 提示词卡（1~N 张）：双栏，左正向右反向，各自续页；一页高夹在 1080~1350，超了才断页
+//      参数卡永不拆页，加料再多只长高（P-12）。
+//   ② 提示词卡（1~N 张）：单栏满宽 968；正向先，一页接一页；正向排完反向才另起一张。
+//      每张都带顶部小字与页脚 n/N；一页高夹在 1080~1350，超了才断页。
 // 全在本机用 canvas 画，不联网、不上传。
 // 取值全部来自 design-system/tokens.json 的 card 段（卡是另一种介质：界面 1dp = 卡上 3px）。
 
@@ -14,9 +16,8 @@ const IMG_H = 640;       // 参数卡图高（加了两行内容，从 720 收�
 const FOOT_H = 96;       // 两张卡同一套页脚
 const PARA_MIN = 1200;   // 参数卡下限（高随内容）
 
-// 提示词卡两栏：各 460、缝 48 —— (1080 - 56*2 - 48) / 2
-const COL_W = 460;
-const COL_GAP = 48;
+// 提示词卡单栏满宽：1080 - 56×2 = 968（P-13；原来的 460×2 + 48 缝作废）
+const COL_W = W - PAD * 2;
 const LH = 44;           // 正文行高（30/44 ≈ 1.47）
 const BODY = 30;
 
@@ -143,21 +144,26 @@ function newCanvas(h) {
 const toBlob = (cv) => new Promise((res) => cv.toBlob(res, 'image/png'));
 
 /* ---------------- 参数卡 ---------------- */
-/* 先画在一张够长的画布上，量出用到哪儿再裁 —— 高度随内容（1 个加料 ~1260、3 个 ~1470），
-   不靠一行行加数字，改文案或加一行也不会把内容顶到页脚外面。 */
+/* 参数卡永不拆页，加料再多只长高（D-47 / P-12）。
+   先画在一张够长的画布上，量出用到哪儿再裁 —— 高度随内容，不靠一行行加数字，
+   改文案或加一行也不会把内容顶到页脚外面。
+   加料不截断（D-46）：有几个画几个，画布按个数先留够高度。 */
 const TALL = 2400;
+const LORA_BLOCK = 61;   // 一行名字 + 力度条占的高度：39 + 6 + 4 + 12
 
 function drawParam({ recipe, image, total, fileName }) {
   const r = recipe || {};
   const e = r.extras || {};
-  const loras = (r.loras || []).slice(0, 4);
+  const loras = r.loras || [];
   const maxW = W - PAD * 2;
 
+  // 加料多的时候 2400 装不下，先按个数把画布留够
+  const needH = TALL + Math.max(0, loras.length - 4) * LORA_BLOCK;
   const cv = document.createElement('canvas');
-  cv.width = W; cv.height = TALL;
+  cv.width = W; cv.height = needH;
   const ctx = cv.getContext('2d');
   ctx.fillStyle = C.bg;
-  ctx.fillRect(0, 0, W, TALL);
+  ctx.fillRect(0, 0, W, needH);
 
   // 图：铺满 640 高，底部渐隐进底色
   if (image) {
@@ -283,7 +289,7 @@ function drawParam({ recipe, image, total, fileName }) {
 // 一页能装几行：页高 − 顶 − 栏标签 − 页脚 − 底，除行高
 const capFor = (h) => Math.max(1, Math.floor((h - (TOP + LABEL_H + FOOT_H + BOTTOM_PAD)) / LH));
 
-function drawPromptPage({ r, posLines, negLines, first, h, total, index, fileName }) {
+function drawPromptPage({ r, lines, label, h, total, index, fileName }) {
   const { cv, ctx } = newCanvas(h);
 
   // 顶部那行小字：底模 · N 步 · CFG x · sampler（脱开参数卡单看也知道配什么模型）
@@ -318,23 +324,17 @@ function drawPromptPage({ r, posLines, negLines, first, h, total, index, fileNam
   ctx.fillStyle = C.line;
   ctx.fillRect(0, lineY, W, 1);
 
-  // 两栏：左正向、右反向，各自续页，不串栏
-  const cols = [
-    { x: PAD, lines: posLines, label: L('result.pos'), color: C.full },
-    { x: PAD + COL_W + COL_GAP, lines: negLines, label: L('result.neg'), color: C.neg },
-  ];
-  for (const c of cols) {
-    if (!c.lines.length) continue;
-    ctx.fillStyle = C.label;
-    ctx.font = SANS(26);
-    ctx.fillText(first ? c.label : c.label + L('card.cont'), c.x, TOP);
-    ctx.fillStyle = c.color;
-    ctx.font = SANS(BODY);
-    let y = TOP + LABEL_H;
-    for (const ln of c.lines) {
-      ctx.fillText(ln, c.x, y + 30);
-      y += LH;
-    }
+  // 单栏满宽：这一张只画一种提示词（正向或反向）。「是正向还是反向、是不是续页」
+  // 由调用方在 label 里定好，所以正向的续页绝不会夹进反向的字。
+  ctx.fillStyle = C.label;
+  ctx.font = SANS(26);
+  ctx.fillText(label, PAD, TOP);
+  ctx.fillStyle = label.startsWith(L('result.neg')) ? C.neg : C.full;
+  ctx.font = SANS(BODY);
+  let y = TOP + LABEL_H;
+  for (const ln of lines) {
+    ctx.fillText(ln, PAD, y + 30);
+    y += LH;
   }
 
   drawFooter(ctx, h, fileName, index + '/' + total);
@@ -343,13 +343,14 @@ function drawPromptPage({ r, posLines, negLines, first, h, total, index, fileNam
 
 /**
  * 画整套卡：参数卡 1 张 + 提示词卡 1~N 张。
- * @returns {Promise<Blob[]>} 页码已算好：1/2、2/2 或 1/3、2/3、3/3
+ * 参数卡 1 张 + 正向页 1~N 张 + 反向页 1~M 张（正向排完反向才另起，均为单栏满宽）。
+ * @returns {Promise<Blob[]>} 页码按整套连号：1/N、2/N … N/N
  */
 export async function renderCard({ shot, recipe, image }) {
   const r = recipe || {};
   const fileName = (shot && shot.name) || '';
 
-  // 先量行数：两栏各 460 宽，30/44
+  // 先量行数：单栏 968 宽，30/44
   const probe = document.createElement('canvas').getContext('2d');
   probe.font = SANS(BODY);
   const pos = r.positive ? wrapLines(probe, r.positive, COL_W) : [];
@@ -358,21 +359,22 @@ export async function renderCard({ shot, recipe, image }) {
   // 按高度分页，不按行数猜：页高 = clamp(内容, 1080, 1350)，超过 1350 才开新页
   const perPage = capFor(H_MAX);
   const pages = [];
-  let i = 0, j = 0;
-  while (i < pos.length || j < neg.length) {
-    const n = Math.max(Math.min(perPage, pos.length - i), Math.min(perPage, neg.length - j));
-    const take = (list, at) => list.slice(at, at + Math.min(n, list.length - at));
-    const h = Math.min(H_MAX, Math.max(H_MIN, TOP + LABEL_H + n * LH + FOOT_H + BOTTOM_PAD));
-    pages.push({ posLines: take(pos, i), negLines: take(neg, j), h });
-    i += Math.min(n, pos.length - i);
-    j += Math.min(n, neg.length - j);
-  }
+  const addPages = (lines, baseLabel) => {
+    if (!lines.length) return;  // 反向为空就不出空卡，也不出占位卡
+    for (let k = 0; k < lines.length; k += perPage) {
+      const chunk = lines.slice(k, k + perPage);
+      const h = Math.min(H_MAX, Math.max(H_MIN, TOP + LABEL_H + chunk.length * LH + FOOT_H + BOTTOM_PAD));
+      pages.push({ lines: chunk, label: baseLabel + (k ? L('card.cont') : ''), h });
+    }
+  };
+  addPages(pos, L('result.pos'));
+  addPages(neg, L('result.neg'));
 
   const total = 1 + pages.length;
   const out = [toBlob(drawParam({ recipe: r, image, total, fileName }))];
   pages.forEach((p, k) => {
     out.push(toBlob(drawPromptPage({
-      r, posLines: p.posLines, negLines: p.negLines, first: k === 0,
+      r, lines: p.lines, label: p.label,
       h: p.h, total, index: k + 2, fileName,
     })));
   });

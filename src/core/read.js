@@ -5,7 +5,7 @@ import { detect, KIND, makeReader } from './format.js';
 import { readPng } from './png.js';
 import { readJpeg, sniffPlainText } from './jpeg.js';
 import { readWebp } from './webp.js';
-import { parseComfy, parseLoose } from './comfyui.js';
+import { parseComfy, parseWorkflow, parseLoose } from './comfyui.js';
 import { parseA1111, looksLikeA1111 } from './a1111.js';
 import { modelRef } from './naming.js';
 
@@ -122,6 +122,17 @@ export async function readRecipe(file, options = {}) {
     }
 
     if (payload.kind === 'workflowOnly') {
+      // 只有界面版记录也试着读一次：能读出多少算多少，读不出才退回旧行为
+      const wf = parseWorkflow(payload.payload);
+      if (wf) {
+        const rec = toRecipe(wf, 'comfyui', 'ui');
+        if (result.width && result.height) {
+          rec.extras.width = result.width;
+          rec.extras.height = result.height;
+        }
+        result.recipe = rec;
+        return result;
+      }
       const r = emptyRecipe(STATUS.PARTIAL, ['这张图只存了界面版的记录，参数可能不全']);
       r.source = 'ui';
       r.format = 'comfyui';
@@ -134,8 +145,9 @@ export async function readRecipe(file, options = {}) {
       parsed = parseComfy(payload.payload);
       if (parsed) {
         result.recipe = toRecipe(parsed, 'comfyui', 'api');
-        // 文件头读出来的尺寸优先
-        if (result.width && result.height) {
+        // 文件头读出来的尺寸优先 —— 但预设里明写了出图尺寸时除外（D-48 / P-14）：
+        // 图片像素是「结果」（可能被放大过），卡上要写的是「参数」，照它复现才对。
+        if (result.width && result.height && !parsed.widthFromPreset) {
           result.recipe.extras.width = result.width;
           result.recipe.extras.height = result.height;
         }

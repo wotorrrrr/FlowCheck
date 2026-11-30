@@ -4,6 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import { readRecipe, STATUS, modelRef } from '../src/core/read.js';
+import { parseComfy, parseWorkflow } from '../src/core/comfyui.js';
 
 function fakeFile(p) {
   const buf = fs.readFileSync(p);
@@ -28,6 +29,7 @@ const CASES = [
   { f: 'a1111-webp-xmp.webp', status: STATUS.FOUND, model: 'flux1-dev', loras: 0, steps: 20, neg: false },
   { f: 'plain-jpeg.jpg', status: STATUS.MISSING, model: null, loras: 0, steps: null, neg: false },
   { f: 'plain-webp.webp', status: STATUS.MISSING, model: null, loras: 0, steps: null, neg: false },
+
 ];
 
 let pass = 0;
@@ -82,8 +84,211 @@ console.log('\n=== 假图（A1111 纯文本 / 网图）===');for (const c of CAS
   );
 }
 
-const extraDirs = process.argv.slice(2);
-for (const dir of extraDirs) {
+// ── 各种写法的配方（都没有图片，直接喂 JSON）────────────────────────
+// 这几类以前读不出来，现在必须一直读得出来。
+const LORA_STD = {
+  '90': { class_type: 'LoraLoader', inputs: { lora_name: 'style_a.safetensors', strength_model: 0.8, strength_clip: 0.8, model: ['60', 0], clip: ['61', 0] } },
+  '60': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'base.safetensors' } },
+};
+
+// P-11 原文回归：summary.caption 不能吃掉 items，整段必须一字不差（D-47）
+const JSON_LITERAL = '{"summary":{"caption":"a candy shop under white cumulus clouds"},'
+  + '"items":[{"label":"two sailor-uniform girls","bbox":[-336,-368,480,-16],"bbox_format":"yxyx"}],'
+  + '"note":"keep every byte"}';
+const FORMS = [
+  {
+    name: '标准 CLIPTextEncode（text 直接写字）',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['6', 0], negative: ['7', 0], seed: 1, steps: 28, cfg: 7 } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: 'a girl driving a car, anime style', clip: ['4', 0] } },
+      '7': { class_type: 'CLIPTextEncode', inputs: { text: 'bad hands', clip: ['4', 0] } },
+      ...LORA_STD,
+    },
+    pos: ['a girl driving a car'], neg: ['bad hands'], loras: 1, seed: 1,
+  },
+  {
+    name: 'Flux 双文本（clip_l + t5xxl）',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['8', 0], negative: ['9', 0], seed: 2, steps: 20 } },
+      '8': { class_type: 'FluxGuidance', inputs: { conditioning: ['6', 0], guidance: 3.5 } },
+      '6': { class_type: 'CLIPTextEncodeFlux', inputs: { clip_l: 'anime girl driving', t5xxl: 'masterpiece, detailed background, car interior', clip: ['4', 0] } },
+      '9': { class_type: 'CLIPTextEncodeFlux', inputs: { clip_l: '', t5xxl: '', clip: ['4', 0] } },
+      ...LORA_STD,
+    },
+    pos: ['anime girl driving', 'masterpiece'], neg: [], loras: 1, seed: 2,
+  },
+  {
+    name: '提示词接的是连线（PrimitiveString 的 value）',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['6', 0], negative: ['7', 0], seed: 3, steps: 8 } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: ['11', 0], clip: ['4', 0] } },
+      '11': { class_type: 'PrimitiveStringMultiline', inputs: { value: 'a girl getting dressed, rim lighting' } },
+      '7': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['6', 0] } },
+      ...LORA_STD,
+    },
+    pos: ['a girl getting dressed'], neg: [], loras: 1, seed: 3,
+  },
+  {
+    name: '字段名 text_positive / text_negative',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['6', 0], negative: ['7', 0], seed: 4, steps: 30 } },
+      '6': { class_type: 'SomeTextNode', inputs: { text_positive: 'city at night, neon' } },
+      '7': { class_type: 'SomeTextNode', inputs: { text_negative: 'blurry, lowres' } },
+      ...LORA_STD,
+    },
+    pos: ['city at night'], neg: ['blurry'], loras: 1, seed: 4,
+  },
+  {
+    name: 'SamplerCustom（正负向在两个节点上）',
+    wf: {
+      '10': { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['12', 0], guider: ['13', 0] } },
+      '13': { class_type: 'CFGGuider', inputs: { positive: ['6', 0], negative: ['7', 0], cfg: 7 } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: 'wide shot, mountains', clip: ['4', 0] } },
+      '7': { class_type: 'CLIPTextEncode', inputs: { text: 'watermark', clip: ['4', 0] } },
+      ...LORA_STD,
+    },
+    pos: ['wide shot'], neg: ['watermark'], loras: 1, seed: null,
+  },
+  {
+    name: '种子接的是 PrimitiveInt',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['6', 0], negative: ['7', 0], seed: ['28', 0], steps: 8 } },
+      '28': { class_type: 'PrimitiveInt', inputs: { value: 203198923109561 } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: 'portrait, soft light', clip: ['4', 0] } },
+      '7': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['6', 0] } },
+      ...LORA_STD,
+    },
+    pos: ['portrait'], neg: [], loras: 1, seed: 203198923109561,
+  },
+  {
+    name: 'CR LoRA Stack（model_weight_N + switch 关掉一路）',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['6', 0], negative: ['7', 0], seed: 5, steps: 8 } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: 'a girl', clip: ['4', 0] } },
+      '7': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['6', 0] } },
+      '80': {
+        class_type: 'CR LoRA Stack',
+        inputs: {
+          switch_1: 'On', lora_name_1: 'a.safetensors', model_weight_1: 0.28, clip_weight_1: 0.16,
+          switch_2: 'On', lora_name_2: 'b.safetensors', model_weight_2: 0.85, clip_weight_2: 0.89,
+          switch_3: 'Off', lora_name_3: 'c.safetensors', model_weight_3: 0.35, clip_weight_3: 0.58,
+        },
+      },
+      '60': { class_type: 'UNETLoader', inputs: { unet_name: 'base.safetensors' } },
+    },
+    pos: ['a girl'], neg: [], loras: 2, seed: 5, loraStrengths: [0.28, 0.85],
+  },
+  {
+    name: '正向接在上游带 LoRA 标签的节点上（别被 clip 带跑）',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['4', 0], negative: ['5', 0], seed: 6, steps: 50, cfg: 3.5 } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { text: ['112', 0], clip: ['109', 1] } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { text: 'worst quality, watermark', clip: ['109', 1] } },
+      '112': { class_type: 'PrimitiveStringMultiline', inputs: { value: 'two girls on a bench, summer light' } },
+      '109': { class_type: 'Lora Loader (LoraManager)', inputs: { text: '<lora:style_a:0.20> <lora:style_b:0.60>', clip: ['61', 0] } },
+      '60': { class_type: 'UNETLoader', inputs: { unet_name: 'base.safetensors' } },
+    },
+    pos: ['two girls on a bench'], neg: ['worst quality'], loras: 2, seed: 6,
+  },
+  {
+    name: '文本联结节点（结构化 JSON + 触发词拼起来）',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['4', 0], negative: ['5', 0], seed: 7, steps: 50 } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { text: ['112', 0], clip: ['109', 1] } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { text: 'bad anatomy', clip: ['109', 1] } },
+      '112': { class_type: 'DanbooruTextConcat', inputs: { separator: '逗号+空格', text2: ['127', 0], text3: ['111', 0] } },
+      '127': { class_type: 'CR Text', inputs: { text: '{"summary":{"caption":"a candy shop under white cumulus clouds, two sailor-uniform girls"}}' } },
+      '111': { class_type: 'PrimitiveStringMultiline', inputs: { value: '@painterly cine,@softglow_anime' } },
+      '109': { class_type: 'Lora Loader (LoraManager)', inputs: { text: '<lora:style_a:0.20>', clip: ['61', 0] } },
+      '60': { class_type: 'UNETLoader', inputs: { unet_name: 'base.safetensors' } },
+    },
+    pos: ['a candy shop under white cumulus clouds', '@painterly cine'], neg: ['bad anatomy'], loras: 1, seed: 7,
+  },
+  {
+    name: '结构化 JSON 提示词原样输出（P-11 / D-47）',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['6', 0], negative: ['7', 0], seed: 8, steps: 50 } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: ['127', 0], clip: ['61', 0] } },
+      '7': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['6', 0] } },
+      '127': { class_type: 'CR Text', inputs: { text: JSON_LITERAL } },
+      '60': { class_type: 'UNETLoader', inputs: { unet_name: 'base.safetensors' } },
+    },
+    pos: ['"bbox":[-336,-368,480,-16]', '"note":"keep every byte"'], neg: [], loras: 0, seed: 8,
+    exact: JSON_LITERAL,
+  },
+  {
+    name: 'ResolutionPreset 的 resolution_json（P-14 / D-48）',
+    wf: {
+      '3': { class_type: 'KSampler', inputs: { positive: ['6', 0], negative: ['7', 0], seed: 9, steps: 50 } },
+      '6': { class_type: 'CLIPTextEncode', inputs: { text: 'a preset sized image', clip: ['61', 0] } },
+      '7': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['6', 0] } },
+      '5': { class_type: 'EmptyFlux2LatentImage', inputs: { width: ['108', 0], height: ['108', 1], batch_size: 1 } },
+      '108': { class_type: 'ResolutionPreset', inputs: { resolution_json: '{"version":1,"width":1216,"height":1024}' } },
+      '60': { class_type: 'UNETLoader', inputs: { unet_name: 'base.safetensors' } },
+    },
+    pos: ['preset sized'], neg: [], loras: 0, seed: 9, size: [1216, 1024],
+  },
+];
+
+console.log('\n=== 各种写法的配方 ===');
+for (const c of FORMS) {
+  const r = parseComfy(c.wf);
+  let ok = true;
+  for (const s of c.pos) ok = check(r.positive.includes(s), `${c.name}: 正向应有「${s}」，实际「${r.positive.slice(0, 60)}」`) && ok;
+  for (const s of c.neg) ok = check(r.negative.includes(s), `${c.name}: 负向应有「${s}」，实际「${r.negative.slice(0, 60)}」`) && ok;
+  if (!c.neg.length) ok = check(!r.negative, `${c.name}: 负向应为空，实际「${r.negative.slice(0, 40)}」`) && ok;
+  ok = check(r.loras.length === c.loras, `${c.name}: 加料应为 ${c.loras} 个，实际 ${r.loras.length}`) && ok;
+  ok = check((r.seed ?? null) === c.seed, `${c.name}: 种子应为 ${c.seed}，实际 ${r.seed}`) && ok;
+  if (c.exact) {
+    ok = check(r.positive === c.exact, `${c.name}: 正向必须等于原文，实际 ${r.positive.length} 字`) && ok;
+    ok = check(Buffer.byteLength(r.positive, 'utf8') === Buffer.byteLength(c.exact, 'utf8'),
+      `${c.name}: 字节数必须一致`) && ok;
+  }
+  if (c.size) {
+    ok = check(r.width === c.size[0] && r.height === c.size[1],
+      `${c.name}: 尺寸应为 ${c.size.join('×')}，实际 ${r.width}×${r.height}`) && ok;
+  }
+  if (c.loraStrengths) {
+    const got = r.loras.map((l) => l.strengthModel);
+    ok = check(JSON.stringify(got) === JSON.stringify(c.loraStrengths), `${c.name}: 力度应为 ${c.loraStrengths}，实际 ${got}`) && ok;
+  }
+  console.log((ok ? '✓' : '✗'), c.name.padEnd(38), 'L' + r.loras.length, '种子' + (r.seed ?? '—'));
+}
+
+// 只有界面版记录的图（没有 prompt 块，只有 workflow 块）
+const UI_WF = {
+  nodes: [
+    {
+      id: 3, type: 'KSampler', widgets_values: [123456, 'randomize', 28, 7, 'euler', 'normal', 1],
+      inputs: [
+        { name: 'model', type: 'MODEL', link: 4, widget: { name: 'model' } },
+        { name: 'positive', type: 'CONDITIONING', link: 1 },
+        { name: 'negative', type: 'CONDITIONING', link: 2 },
+        { name: 'latent_image', type: 'LATENT', link: 3 },
+      ],
+    },
+    { id: 6, type: 'CLIPTextEncode', widgets_values: ['a girl standing by the window, backlight'], inputs: [] },
+    { id: 7, type: 'CLIPTextEncode', widgets_values: ['ugly, deformed'], inputs: [] },
+    { id: 5, type: 'EmptyLatentImage', widgets_values: [832, 1216, 1], inputs: [] },
+    { id: 4, type: 'CheckpointLoaderSimple', widgets_values: ['anima_base.safetensors'], inputs: [] },
+  ],
+  links: [
+    [1, 6, 0, 3, 1, 'CONDITIONING'],
+    [2, 7, 0, 3, 2, 'CONDITIONING'],
+    [3, 5, 0, 3, 3, 'LATENT'],
+    [4, 4, 0, 3, 0, 'MODEL'],
+  ],
+};
+{
+  const r = parseWorkflow(UI_WF);
+  const ok = check(r && r.positive.includes('a girl standing'), `界面版记录: 没读到正向，实际「${r && r.positive}」`)
+    && check(r && r.negative.includes('ugly'), '界面版记录: 没读到负向')
+    && check(r && modelRef(r.checkpointName).displayName === 'anima_base', `界面版记录: 底模应为 anima_base，实际 ${r && r.checkpointName}`)
+    && check(r && r.steps === 28, `界面版记录: 步数应为 28，实际 ${r && r.steps}`);
+  console.log((ok ? '✓' : '✗'), '界面版记录（只有 workflow 块）', r ? 'L' + r.loras.length : 'null');
+}
+
+const extraDirs = process.argv.slice(2);for (const dir of extraDirs) {
   if (!fs.existsSync(dir)) continue;
   console.log(`\n=== 真图：${dir} ===`);
   const files = [];

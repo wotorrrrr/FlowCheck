@@ -36,7 +36,7 @@ export const T = {
     'history.none': '无配方',
     'history.empty': '还没有看过图',
     'history.clear': '清空历史？',
-    'history.clearSub': '只清掉这里的记录，相册里的图不动。',
+    'history.clearSub': '只清掉历史痕迹，图板里的图不动（要删请去图板里删）。',
     'history.clearOk': '清空',
     'history.cleared': '已清空',
 
@@ -265,7 +265,7 @@ export const T = {
     'history.none': 'No recipe',
     'history.empty': 'Nothing viewed yet',
     'history.clear': 'Clear history?',
-    'history.clearSub': 'This only clears the list. Your photos stay where they are.',
+    'history.clearSub': 'Only the history is cleared. Images in your boards stay; delete them there one by one.',
     'history.clearOk': 'Clear',
     'history.cleared': 'Cleared',
 

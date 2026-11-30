@@ -157,6 +157,26 @@ try {
   await sleep(400);
   await cdp.shot('01-首页');
 
+  // D-50：空首页（还没有任何历史）时，选图区不能被浮起导航压住。
+  // 之前把让位只写在缩略图行上，没历史就没有那一行，加号就掉到导航底下。
+  const emptyHome = async (tag) => {
+    const g = await cdp.eval(`(() => {
+      const p = document.querySelector('.picker').getBoundingClientRect();
+      const d = document.querySelector('.dockwrap').getBoundingClientRect();
+      return { pickerBottom: Math.round(p.bottom), dockTop: Math.round(d.top), gap: Math.round(d.top - p.bottom) };
+    })()`);
+    console.log('  ' + tag + ' 空首页：', JSON.stringify(g));
+    if (g.gap < 8) throw new Error(tag + ' 空首页加号被导航挡住：' + JSON.stringify(g));
+  };
+  await emptyHome('430×932');
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 667, deviceScaleFactor: 2, mobile: true });
+  await cdp.send('Page.reload', { ignoreCache: false });
+  await sleep(1300);
+  await emptyHome('375×667');
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 430, height: 932, deviceScaleFactor: 2, mobile: true });
+  await cdp.send('Page.reload', { ignoreCache: false });
+  await sleep(1300);
+
   console.log('drop 有配方', await drop('fx/a1111-jpeg.jpg'));
   await sleep(380);
   await cdp.shot('02-读图中');
@@ -249,6 +269,43 @@ try {
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 430, height: 932, deviceScaleFactor: 2, mobile: true });
   await cdp.send('Page.reload', { ignoreCache: false });
   await sleep(1500);
+
+  // D-50 端到端：清空历史只抹痕迹，图板里的图必须还在，由用户自己去图板里删
+  await drop('fx/a1111-jpeg.jpg');
+  await sleep(1700);
+  await click('[data-act="back"]');
+  await sleep(300);
+  await click('[data-act="open-history"]');
+  await sleep(400);
+  await click('[data-act="clear-hist"]');
+  await sleep(350);
+  await click('[data-dlg="ok"]');
+  await sleep(700);
+  const afterClear = await cdp.eval(`(() => ({
+    empty: !!document.querySelector('.hollow'),
+    rows: document.querySelectorAll('[data-act="open-shot"]').length,
+  }))()`);
+  console.log('  清空历史后：', JSON.stringify(afterClear));
+  await click('[data-act="back"]');
+  await sleep(300);
+  await click('[data-act="tab-boards"]');
+  await sleep(400);
+  await click('[data-act="open-board"]');
+  await sleep(500);
+  const boardCount = await cdp.eval(`document.querySelectorAll('.masonry .thumb').length`);
+  console.log('  清空历史后图板里的图：', boardCount);
+  if (!afterClear.empty || afterClear.rows !== 0 || boardCount !== 1) {
+    throw new Error('清空历史把图板里的图删了：' + JSON.stringify({ afterClear, boardCount }));
+  }
+  await click('[data-act="back"]');
+  await sleep(300);
+  await click('[data-act="tab-home"]');
+  await sleep(300);
+  // 历史被清空了，后面的删除弹层检查还要一条"有配方"的历史，补回来
+  await drop('fx/a1111-jpeg.jpg');
+  await sleep(1700);
+  await click('[data-act="back"]');
+  await sleep(300);
 
   // 无配方
   await sleep(300);

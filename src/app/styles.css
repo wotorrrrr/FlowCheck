@@ -168,8 +168,10 @@ svg.plus{width:64px;height:64px;color:var(--acc)}
      ① 首页整块不滚动，首屏看到的就是完整的一屏；
      ② 选图区是弹性块（flex:1 + min-height + max-height），不再是死 1:1；
      ③ 缩略图行搬出滚动区，钉在导航上方，间距由 --dock-gap 给。 */
+/* D-50：底部让位写在 .homebody 上，不是只写在缩略图行上。
+   没有历史时没有缩略图行，导航就会压到选图区/加号上 —— 两种状态都要留出同一份空间。 */
 .homebody{flex:1;min-height:0;display:flex;flex-direction:column;
-  padding:16px 16px 0;overflow:hidden}
+  padding:16px 16px var(--dock-space);overflow:hidden}
 .picker{flex:1 1 auto;min-height:168px;max-height:336px;margin:auto 0;width:100%;
   background:var(--s2);border:1px solid var(--line2);border-radius:var(--r-xl);
   display:grid;place-items:center;position:relative;cursor:pointer;border-style:solid;
@@ -189,8 +191,8 @@ svg.plus{width:64px;height:64px;color:var(--acc)}
 .greet-a{font-size:var(--fs-hero);line-height:1.1}
 .greet-b{font-size:var(--fs-hero-sub);line-height:1.24;margin-top:12px}
 /* 最近看过：这一排不在滚动区里，永远贴在导航上方。
-   padding-bottom = 导航底距 + 导航高 + 间距，一个变量算出来（--dock-space）。 */
-.recblock{flex:0 0 auto;padding-bottom:var(--dock-space)}
+   让位由 .homebody 的 padding-bottom 统一给，两种状态同一处，别在两处各算一遍。 */
+.recblock{flex:0 0 auto;padding-bottom:0}
 .rec-label{margin:0 0 8px}
 .recstrip{display:flex;align-items:flex-start;gap:8px}
 /* 格宽均分、比例锁 1:1 —— 塞 5 格时是「一起变窄」，不是「把图压扁」。

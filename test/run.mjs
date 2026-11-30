@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { readRecipe, STATUS, modelRef } from '../src/core/read.js';
 import { parseComfy, parseWorkflow } from '../src/core/comfyui.js';
+import { historyShots, keptOnHistoryClear, droppedOnHistoryClear } from '../src/app/db.js';
 
 function fakeFile(p) {
   const buf = fs.readFileSync(p);
@@ -320,6 +321,25 @@ const extraDirs = process.argv.slice(2);for (const dir of extraDirs) {
     );
   }
   console.log(`读通 ${found} / ${files.length}`);
+}
+
+// ---- 清空历史只抹痕迹，图板里的留下（D-50） ----
+{
+  const rec = (id, boardId, hist) => ({ id, boardId, hist });
+  const list = [
+    rec('未进图板', null),          // 老数据没 hist，默认算历史
+    rec('图板A', 'b1'),             // 在图板里，是历史也是图板图
+    rec('已退历史', 'b2', false),   // 上次清过历史，图板里还留着
+    rec('无板退史', null, false),
+  ];
+  check(historyShots(list).map((s) => s.id).join(',') === '未进图板,图板A',
+    '历史视图应排除 hist:false 的记录');
+  check(keptOnHistoryClear(list).map((s) => s.id).join(',') === '图板A,已退历史',
+    '清空历史应保留所有在图板里的图');
+  check(keptOnHistoryClear(list).every((s) => s.hist === false),
+    '保留下来的图板图必须退出历史');
+  check(droppedOnHistoryClear(list).map((s) => s.id).join(',') === '未进图板,无板退史',
+    '只有没进图板的记录才真删');
 }
 
 console.log(`\n${fail === 0 ? '全部通过' : '有问题'}：${pass} 项通过，${fail} 项失败`);

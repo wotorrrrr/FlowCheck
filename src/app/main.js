@@ -222,6 +222,7 @@ async function handleFile(file) {
   const old = S.shots.find((s) => s.fp === fp);
   const shot = {
     id: old ? old.id : uid(),
+    hist: true, // 每次解析都是一次新的"看过"；图板归属从旧记录继承（D-50）
     fp,
     name: file.name || L('file.untitled'),
     size: file.size || 0,
@@ -537,9 +538,10 @@ document.addEventListener('click', async (e) => {
       openDialog({
         title: L('history.clear'), text: L('history.clearSub'), ok: L('history.clearOk'), danger: true,
         onOk: async () => {
-          for (const s of S.shots) dropThumbUrl(s.id);
-          await db.clearShots();
-          S.shots = [];
+          // 只抹历史痕迹：图板里的图留着，退出历史即可（D-50）
+          const { keep, drop } = await db.clearHistory();
+          for (const s of drop) dropThumbUrl(s.id);
+          S.shots = keep;
           await refreshCache();
           render();
           toast(L('history.cleared'));

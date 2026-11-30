@@ -4,6 +4,7 @@ import { L, Lw } from './i18n.js';
 import {
   fmtBytes, timeOf, dayLabel, groupNum, hashLike, thumbUrl,
 } from './util.js';
+import { historyShots } from './db.js';
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -49,7 +50,7 @@ export const V = {};
    格数 = 图数 + 1（那个「更多」格），上限 4 张图 + 1 格 = 5 格，
    正好卡在 recent.slice(0,4) 上；0 张时整块不渲染，选图区自然变高。 */
 V.home = () => {
-  const recent = S.shots.slice(0, 4);
+  const recent = historyShots(S.shots).slice(0, 4);
   return `
 ${topBrand('FlowCheck', [{ act: 'open-history', icon: 'history', label: L('aria.history') }])}
 <div class="homebody ${recent.length ? '' : 'nostrip'}">
@@ -75,7 +76,8 @@ ${dock(0, false)}`;
 V.history = () => {
   const groups = [];
   const seen = new Map();
-  for (const s of S.shots) {
+  const list = historyShots(S.shots);
+  for (const s of list) {
     const g = dayLabel(s.addedAt);
     if (!seen.has(g)) { seen.set(g, []); groups.push(g); }
     seen.get(g).push(s);
@@ -97,9 +99,9 @@ V.history = () => {
   </div>`).join('');
 
   return `
-${topBack(L('history.title'), S.shots.length ? [{ act: 'clear-hist', icon: 'delete_sweep', label: L('aria.clear') }] : [])}
+${topBack(L('history.title'), list.length ? [{ act: 'clear-hist', icon: 'delete_sweep', label: L('aria.clear') }] : [])}
 <div class="scroll" style="padding-bottom:40px">
-  ${S.shots.length ? body : `<div class="hollow">${M('history', 's20')}<span class="m">${L('history.empty')}</span></div>`}
+  ${list.length ? body : `<div class="hollow">${M('history', 's20')}<span class="m">${L('history.empty')}</span></div>`}
 </div>`;
 };
 

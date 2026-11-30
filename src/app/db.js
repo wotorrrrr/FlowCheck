@@ -1,8 +1,17 @@
 // 本机存储。全部在 IndexedDB 里，不出设备，不联网。
 // 三张表：
 //   shots   看过的图（一条 = 一次解析记录，含缩略图和完整配方）
+//           boardId 非空 = 这张图也在某个图板里；hist:false = 已退出历史、但图板里还留着
 //   boards  图板
 //   kv      主题、等宽开关这类小设置
+
+/* ---------- 历史与图板共用 shots，清空历史只抹痕迹（D-50） ----------
+   老记录没有 hist 字段，默认算在历史里；进了图板的记录清历史后保留，
+   只是 hist 置 false，从首页和历史页消失，图板里照常看、由用户自己逐个删。 */
+export const inHistory = (s) => !!s && s.hist !== false;
+export const historyShots = (list) => list.filter(inHistory);
+export const keptOnHistoryClear = (list) => list.filter((s) => s.boardId).map((s) => ({ ...s, hist: false }));
+export const droppedOnHistoryClear = (list) => list.filter((s) => !s.boardId);
 
 const NAME = 'flowcheck';
 const VER = 1;
@@ -59,6 +68,15 @@ export const db = {
   async putShot(s) { const d = await open(); return reqP(d.transaction('shots', 'readwrite').objectStore('shots').put(s)); },
   async delShot(id) { const d = await open(); return reqP(d.transaction('shots', 'readwrite').objectStore('shots').delete(id)); },
   async clearShots() { const d = await open(); return reqP(d.transaction('shots', 'readwrite').objectStore('shots').clear()); },
+  // 只清历史：图板里的图留着，只把 hist 关掉；没进图板的记录才真删（D-50）
+  async clearHistory() {
+    const shots = await this.allShots();
+    const keep = keptOnHistoryClear(shots);
+    const drop = droppedOnHistoryClear(shots);
+    for (const s of keep) await this.putShot(s);
+    for (const s of drop) await this.delShot(s.id);
+    return { keep, drop };
+  },
 
   async allBoards() {
     const d = await open();

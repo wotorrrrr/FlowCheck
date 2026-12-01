@@ -4,6 +4,10 @@
 
 import { latin1, utf8, u16, u32 } from './format.js';
 
+// XMP 段的开头是这段命名空间 + \0，后面才是 XML。
+// 它比 16 字节长，所以判它的时候必须拿够长的头（以前只取 16 字节，这个分支从来没进去过）
+const XMP_NS = 'http://ns.adobe.com/xap';
+
 export function parseIfd(b, off, le, out) {
   if (off + 2 > b.length) return;
   const count = u16(b, off, le);
@@ -94,12 +98,12 @@ export async function readJpeg(file, read) {
 
     if (marker >= 0xe1 && marker <= 0xef) {
       const seg = await read(pos + 4, Math.min(len - 2, 4 * 1024 * 1024));
-      const head16 = latin1(seg.subarray(0, 16));
+      const head = latin1(seg.subarray(0, 64));
 
       // EXIF 段有两种写法：带 "Exif\0\0" 头的，和直接就是 TIFF 块的（Pillow 就写这种）
       let tiff = null;
-      if (head16.startsWith('Exif')) tiff = seg.subarray(6);
-      else if (head16.startsWith('II*\u0000') || head16.startsWith('MM\u0000*')) tiff = seg;
+      if (head.startsWith('Exif')) tiff = seg.subarray(6);
+      else if (head.startsWith('II*\u0000') || head.startsWith('MM\u0000*')) tiff = seg;
 
       if (tiff && tiff.length > 8) {
         const found = [];
@@ -117,9 +121,15 @@ export async function readJpeg(file, read) {
           else if (f.tag === 0x010e) texts.ImageDescription = text;
           else texts['0x' + f.tag.toString(16)] = text;
         }
-      } else if (head16.indexOf('http://ns.adobe.com/xap') !== -1) {
-        const xmp = latin1(seg);
-        texts.XMP = xmp;
+      }
+
+      // XMP 一般自己占一个 APP1 段，也可能跟在 EXIF 后面挤在同一段里。
+      // 所以不能写成 else —— 有 EXIF 不等于没有 XMP，两张都要看
+      const nsAt = head.indexOf(XMP_NS);
+      if (nsAt !== -1) {
+        let start = nsAt + XMP_NS.length;
+        while (start < seg.length && (seg[start] === 0 || seg[start] === 0x20)) start++;
+        texts.XMP = latin1(seg.subarray(start));
       }
     }
 
@@ -138,8 +148,10 @@ export async function sniffPlainText(file, read, limit = 512 * 1024) {
     if (i > -1) {
       const from = Math.max(0, s.lastIndexOf('\n', i) + 1);
       const tail = s.slice(from, from + 64 * 1024);
-      // 截到文件尾部的杂物之前
-      const cut = tail.search(/[\u0000-\u0008]/);
+      // 截到文件尾部的杂物之前：控制字符，以及 XML 闭合标签。
+      // 后者是给 XMP 兜底用的 —— 参数两端裹着 XML 时，不截会把 "</rdf:li>…" 拼进参数值里，
+      // 底模字段就会变成一串标签残渣
+      const cut = tail.search(/[\u0000-\u0008]|<\//);
       return (cut > -1 ? tail.slice(0, cut) : tail).trim();
     }
   }

@@ -289,6 +289,85 @@ const UI_WF = {
   console.log((ok ? '✓' : '✗'), '界面版记录（只有 workflow 块）', r ? 'L' + r.loras.length : 'null');
 }
 
+// ── 容器边角：XMP、IDAT 之后的文本块、NovelAI ────────────────────────
+// 这三种以前都读不出来（或读出来是假的），各留一条盯着
+console.log('\n=== 容器边角 ===');
+
+const A1111_TAIL = 'a girl in a white dress, <lora:style_a:0.7>\n'
+  + 'Negative prompt: blurry, lowres\n'
+  + 'Steps: 28, Sampler: DPM++ 2M Karras, CFG scale: 7, Seed: 12345, Size: 832x1216, Model: anythingV3';
+
+const be32 = (n) => Buffer.from([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+const pngChunk = (type, data) => Buffer.concat([be32(data.length), Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
+const pngText = (k, v) => pngChunk('tEXt', Buffer.concat([Buffer.from(k + '\0', 'latin1'), Buffer.from(v, 'utf8')]));
+const bytesFile = (buf) => ({
+  size: buf.length,
+  slice: (a, b) => {
+    const s = buf.subarray(a, b);
+    return { arrayBuffer: async () => s.buffer.slice(s.byteOffset, s.byteOffset + s.length) };
+  },
+});
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IHDR = pngChunk('IHDR', Buffer.concat([be32(832), be32(1216), Buffer.from([8, 6, 0, 0, 0])]));
+const PNG_IDAT = pngChunk('IDAT', Buffer.alloc(4096));
+const PNG_IEND = pngChunk('IEND', Buffer.alloc(0));
+
+// 1) JPEG：参数写在 XMP 段里，不在 EXIF 里
+{
+  const ns = 'http://ns.adobe.com/xap/1.0/\0';
+  const xml = '<?xpacket begin=""?>\n<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+    + ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+    + '  <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+    + '   <dc:description><rdf:Alt><rdf:li xml:lang="x-default">' + A1111_TAIL + '</rdf:li></rdf:Alt></dc:description>\n'
+    + '  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end="w"?>';
+  const seg = Buffer.from(ns + xml, 'latin1');
+  const len = seg.length + 2;
+  const jpg = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe1, (len >> 8) & 255, len & 255]),
+    seg,
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const rec = (await readRecipe(bytesFile(jpg))).recipe;
+  const ok = check(
+    rec.status === STATUS.FOUND && rec.steps === 28
+      && !!rec.checkpoint && rec.checkpoint.displayName === 'anythingV3'
+      && rec.positive.includes('white dress') && rec.loras.length === 1,
+    `JPEG 的 XMP: 应为 found / anythingV3 / 28 步 / 1 个加料，实际 ${rec.status} / ${rec.checkpoint ? rec.checkpoint.displayName : '—'} / ${rec.steps} 步 / ${rec.loras.length} 个`,
+  );
+  console.log((ok ? '✓' : '✗'), 'JPEG 参数写在 XMP 里'.padEnd(30), rec.status, rec.checkpoint ? rec.checkpoint.displayName : '—');
+}
+
+// 2) PNG：tEXt 写在 IDAT 之后（规范允许），不能读到图像数据就收工
+{
+  const png = Buffer.concat([PNG_SIG, PNG_IHDR, PNG_IDAT, pngText('parameters', A1111_TAIL), PNG_IEND]);
+  const rec = (await readRecipe(bytesFile(png))).recipe;
+  const ok = check(
+    rec.status === STATUS.FOUND && rec.steps === 28
+      && !!rec.checkpoint && rec.checkpoint.displayName === 'anythingV3'
+      && rec.positive.includes('white dress'),
+    `PNG 的 tEXt 在 IDAT 之后: 应为 found / anythingV3 / 28 步，实际 ${rec.status} / ${rec.checkpoint ? rec.checkpoint.displayName : '—'} / ${rec.steps ?? '—'} 步`,
+  );
+  console.log((ok ? '✓' : '✗'), 'PNG 的 tEXt 在 IDAT 之后'.padEnd(30), rec.status, rec.checkpoint ? rec.checkpoint.displayName : '—');
+}
+
+// 3) NovelAI：Comment 块是 JSON，键名是 prompt / uc / scale
+{
+  const json = JSON.stringify({
+    prompt: '1girl, masterpiece, silver hair', uc: 'bad hands, lowres',
+    steps: 28, sampler: 'k_euler_ancestral', seed: 1234567, scale: 5,
+    cfg_rescale: 0, noise_schedule: 'native', width: 832, height: 1216,
+  });
+  const png = Buffer.concat([PNG_SIG, PNG_IHDR, pngText('Software', 'NovelAI'), pngText('Comment', json), PNG_IDAT, PNG_IEND]);
+  const rec = (await readRecipe(bytesFile(png))).recipe;
+  // 他们不写底模名字，所以必然缺底模 → partial
+  const ok = check(
+    rec.status === STATUS.PARTIAL && rec.steps === 28 && rec.extras.cfg === 5
+      && rec.negative.includes('bad hands') && rec.positive.includes('masterpiece'),
+    `NovelAI: 应为 partial / 28 步 / CFG 5，实际 ${rec.status} / ${rec.steps ?? '—'} 步 / CFG ${rec.extras.cfg ?? '—'}`,
+  );
+  console.log((ok ? '✓' : '✗'), 'NovelAI 的 Comment 块'.padEnd(30), rec.status, '步' + (rec.steps ?? '—'), 'CFG' + (rec.extras.cfg ?? '—'));
+}
+
 const extraDirs = process.argv.slice(2);for (const dir of extraDirs) {
   if (!fs.existsSync(dir)) continue;
   console.log(`\n=== 真图：${dir} ===`);

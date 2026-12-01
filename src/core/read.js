@@ -7,6 +7,7 @@ import { readJpeg, sniffPlainText } from './jpeg.js';
 import { readWebp } from './webp.js';
 import { parseComfy, parseWorkflow, parseLoose } from './comfyui.js';
 import { parseA1111, looksLikeA1111 } from './a1111.js';
+import { looksLikeNovelAi, parseNovelAi } from './novelai.js';
 import { modelRef } from './naming.js';
 
 export const STATUS = {
@@ -46,6 +47,14 @@ function pickPayload(texts, sniffed) {
 
   for (const key of ['parameters', 'Parameters']) {
     if (t[key] && looksLikeA1111(t[key])) return { kind: 'a1111', payload: t[key] };
+  }
+
+  // NovelAI：Comment 块里是一段 JSON，键名自成一套（prompt / uc / scale）
+  if (typeof t.Comment === 'string') {
+    try {
+      const obj = JSON.parse(t.Comment);
+      if (looksLikeNovelAi(obj)) return { kind: 'novelai', payload: obj };
+    } catch (e) { /* 不是 JSON 就往下走 */ }
   }
 
   for (const key of ['UserComment', 'ImageDescription', 'XMP']) {
@@ -153,6 +162,9 @@ export async function readRecipe(file, options = {}) {
         }
         return result;
       }
+    } else if (payload.kind === 'novelai') {
+      parsed = parseNovelAi(payload.payload);
+      if (parsed) { result.recipe = toRecipe(parsed, 'novelai', 'api'); return result; }
     } else {
       parsed = parseA1111(payload.payload);
       if (parsed) { result.recipe = toRecipe(parsed, 'a1111', 'api'); return result; }

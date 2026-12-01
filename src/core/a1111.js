@@ -34,7 +34,12 @@ export function parseA1111(text) {
   if (/<rdf:|<x:xmpmeta|<dc:/i.test(t)) {
     const li = t.match(/<rdf:li[^>]*>([\s\S]*?)<\/rdf:li>/);
     if (li) t = li[1];
-    t = t.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, '');
+    t = t.replace(/<!\[CDATA\[|\]\]>/g, '');
+    // <lora:a:0.7> 长得也像标签，剥标签前先摘出来，剥完再放回去，不然加料全丢
+    const keep = [];
+    t = t.replace(/<(?:lora|lyco):[^>]*>/gi, (m) => { keep.push(m); return '\u0001' + (keep.length - 1) + '\u0001'; });
+    t = t.replace(/<[^>]+>/g, '');
+    t = t.replace(/\u0001(\d+)\u0001/g, (m, i) => keep[Number(i)]);
   }
 
   t = t.replace(/\r\n/g, '\n').trim();

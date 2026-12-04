@@ -49,7 +49,10 @@ export function decodeLoose(bytes) {
   }
 
   const candidates = [];
-  const looksLikeText = (s) => {
+  // 打分只抽查前 2 万字就够判断「像不像文字」。
+  // 以前是对整段 s.match(/../g) 生成一个和文字一样长的数组，
+  // 而且排序里反复重算 —— 手机上几 MB 的备注能卡成秒级（D-56）。
+  const scoreOf = (s) => {
     if (!s || s.length < 8) return -1;
     let score = 0;
     if (/Negative prompt:/i.test(s)) score += 6;
@@ -57,8 +60,13 @@ export function decodeLoose(bytes) {
     if (/Sampler:/i.test(s)) score += 4;
     if (/Seed:\s*\d+/i.test(s)) score += 2;
     if (/["'][^"']{2,}/.test(s)) score += 2;      // ComfyUI 那种带引号
-    const printable = (s.match(/[\x20-\x7e\u3000-\u9fff\uff00-\uffef]/g) || []).length;
-    score += Math.min(4, printable / Math.max(1, s.length) * 4);
+    const n = Math.min(s.length, 20000);
+    let printable = 0;
+    for (let i = 0; i < n; i++) {
+      const c = s.charCodeAt(i);
+      if ((c >= 0x20 && c <= 0x7e) || (c >= 0x3000 && c <= 0x9fff) || (c >= 0xff00 && c <= 0xffef)) printable++;
+    }
+    score += Math.min(4, printable / Math.max(1, n) * 4);
     return score;
   };
 
@@ -74,8 +82,8 @@ export function decodeLoose(bytes) {
   tryDecode(() => new TextDecoder('utf-8').decode(body));
   tryDecode(() => latin1(body));
 
-  candidates.sort((a, b) => looksLikeText(b) - looksLikeText(a));
-  return candidates.length ? candidates[0].replace(/\u0000+$/, '').trim() : '';
+  const scored = candidates.map((s) => [scoreOf(s), s]).sort((a, b) => b[0] - a[0]);
+  return scored.length ? scored[0][1].replace(/\u0000+$/, '').trim() : '';
 }
 
 export async function readJpeg(file, read) {

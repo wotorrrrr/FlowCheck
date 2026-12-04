@@ -32,6 +32,43 @@ export function makeReader(file) {
   };
 }
 
+// 带缓冲的读法：一次要一大段，块头从内存里切。
+//
+// 为什么必须这样：手机上「向系统要一次数据」是跨进程的，几十毫秒起步。
+// PNG 是按块走的，一块要读一次头 —— 24MB 的图，PIL 存的切 381 块，
+// 安卓/很多 App 存的切 3000～6000 块。按块一次一次要，48KB 的数据能拖成几分钟。
+// 预读 512KB 之后，同样的图只要 48 次请求（D-56）。
+const WINDOW = 512 * 1024;
+
+export function makeBufferedReader(file, window = WINDOW) {
+  const direct = makeReader(file);
+  let buf = null;
+  let from = 0;
+  let to = 0;
+  let loads = 0;
+
+  async function fill(off, need) {
+    const size = Math.max(window, need);
+    const end = Math.min(off + size, file.size);
+    buf = await direct(off, end - off);
+    from = off;
+    to = off + buf.length;
+    loads++;
+  }
+
+  const read = async (off, len) => {
+    const end = Math.min(off + len, file.size);
+    if (end <= off) return new Uint8Array(0);
+    // 要的这段不在手里才去要，顺序扫块头时几乎每次都能命中
+    if (!buf || off < from || end > to) await fill(off, end - off);
+    if (!buf) return new Uint8Array(0);
+    return buf.subarray(off - from, Math.min(end, to) - from);
+  };
+
+  read.stats = () => ({ loads, bytes: buf ? buf.length : 0 });
+  return read;
+}
+
 export function toBytes(u8) {
   return u8;
 }

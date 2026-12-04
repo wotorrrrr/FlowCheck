@@ -1,7 +1,7 @@
 // 总入口：给一个文件，还一张配方。
 // 输出照着 ARCHITECTURE.md 第 3 节的 Recipe 契约来，字段名不改。
 
-import { detect, KIND, makeReader } from './format.js';
+import { detect, KIND, makeBufferedReader } from './format.js';
 import { readPng } from './png.js';
 import { readJpeg, sniffPlainText } from './jpeg.js';
 import { readWebp } from './webp.js';
@@ -79,7 +79,7 @@ function pickPayload(texts, sniffed) {
 }
 
 export async function readRecipe(file, options = {}) {
-  const read = makeReader(file);
+  const read = makeBufferedReader(file);
   const result = { format: null, recipe: null, texts: {}, warnings: [], bytesRead: 0 };
 
   try {
